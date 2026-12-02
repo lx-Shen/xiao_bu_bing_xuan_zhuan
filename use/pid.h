@@ -26,6 +26,7 @@ typedef struct
     float err0;// 当前误差  
     float err1;// 上一次误差
     float integ;// 积分项
+    float last_target;// 上一拍的目标速度，用于自动检测降速/换向（Watch 直接改 target 也生效）
     uint8_t enable;// PID 使能标志
     uint8_t stalled;// 是否失速
     uint8_t stall_cnt;// 失速计数

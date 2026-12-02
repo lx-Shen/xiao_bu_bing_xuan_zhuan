@@ -17,9 +17,10 @@
 #define CTRL_PERIOD    (1000 / CTRL_HZ)  // 控制周期，单位：毫秒
 #define CTRL_DT    (1.0f / (float)CTRL_HZ)
 
-/* I 项允许独自输出的最大值，取满幅的 20%。
- * 标准做法是让积分只负责消静差，不主导输出；原来的 OUT_MAX/ki 让 I 项能顶到满幅 1000，
- * 一旦累积就会长时间饱和，是「越转越快」和「停车后仍在推」的根源 */
+/* I 项允许独自输出的最大值（单位：PWM 刻度），注意是「I 项输出」不是「积分累加值」。
+ * 满速 100 rpm 稳态 PWM 约 350~400，I 项必须能独立供给这一段，
+ * 所以上限取 800（满幅 80%）而不是满幅的 20%，否则高速端会永远差 10 rpm 上不去。
+ * 真正防饱和靠的是下面的「方向判断 + 降速缩积分」，不是这个上限 */
 #define INT_OUT_MAX  800.0f
 #define INT_LIMIT(ki)  (((ki) > 0.0f) ? (INT_OUT_MAX / (ki)) : OUT_MAX)
 
@@ -43,7 +44,7 @@ Encoder_t encM4;
 PID_CH  chM1 = 
 {
     .kp = 7.0f,
-    .ki = 1.0f,
+    .ki = 15.0f,   /* 单位 1/s：I = ki * ∫e·dt，Ti = kp/ki = 7/15 ≈ 0.47s */
     .kd = 0.0f,
     .enable  = 1,
     .encoder_inst = &encM1,
@@ -54,7 +55,7 @@ PID_CH  chM1 =
 PID_CH  chM2 = 
 {
     .kp = 7.0f,
-    .ki = 1.0f,
+    .ki = 15.0f,   /* 单位 1/s：I = ki * ∫e·dt，Ti = kp/ki = 7/15 ≈ 0.47s */
     .kd = 0.0f,
     .enable  = 1,
     .encoder_inst = &encM2,
@@ -65,7 +66,7 @@ PID_CH  chM2 =
 PID_CH  chM3 = 
 {
     .kp = 7.0f,
-    .ki = 1.0f,
+    .ki = 15.0f,   /* 单位 1/s：I = ki * ∫e·dt，Ti = kp/ki = 7/15 ≈ 0.47s */
     .kd = 0.0f,
     .enable  = 1,
     .encoder_inst = &encM3,
@@ -76,7 +77,7 @@ PID_CH  chM3 =
 PID_CH  chM4 = 
 {
     .kp = 7.0f,
-    .ki = 1.0f,
+    .ki = 15.0f,   /* 单位 1/s：I = ki * ∫e·dt，Ti = kp/ki = 7/15 ≈ 0.47s */
     .kd = 0.0f,
     .enable  = 1,
     .encoder_inst = &encM4,
@@ -125,6 +126,7 @@ void PID_Init(PID_CH *c)
     c->err0 = 0.0f;
     c->err1 = 0.0f;
     c->integ = 0.0f;
+    c->last_target = 0.0f;
     c->enable = 1;
     c->stalled = 0;
     c->stall_cnt = 0;
@@ -144,20 +146,14 @@ void PID_Init(PID_CH *c)
 
 void PID_SetTarget(PID_CH *c, float rpm)
 {
-    float old = c->target;
-
     if (rpm >  1000.0f) rpm =  1000.0f;
     if (rpm < -1000.0f) rpm = -1000.0f;
 
-    /* 降速时积分按目标比例收缩。
-       不做这一步，ki=1 每秒只能退 err×1，小幅度降速要 3~4 秒才跟得上，
-       这段迟滞就是"降速降不下来"的直接原因 */
-    if (fabsf(rpm) < fabsf(old) && fabsf(old) > 1.0f)
-    {
-        c->integ *= rpm / old;
-    }
-
     c->target = rpm;
+
+    /* 注意：这里不再做「降速按比例缩积分」。
+     * 缩放逻辑统一放到 PID_Update 里按 last_target 自动检测，
+     * 这样用调试器 Watch 直接改 c->target 也能生效，而且不会和这里重复缩放 */
 }
 
 
@@ -186,6 +182,7 @@ void PID_Enable(PID_CH *c, uint8_t en)
         c->integ = 0.0f;
         c->err0 = 0.0f;
         c->err1 = 0.0f;
+        c->last_target = c->target;
         c->last_total = c->read_enc(c->encoder_inst);
         c->last_tick = HAL_GetTick();
     }
@@ -256,6 +253,20 @@ if (!c->enable || c->stalled)
     return;
 }
 
+    /* ============ 3.5 目标突变处理：调 PID_SetTarget 或 Watch 直接改 c->target 都生效 ============ */
+    if (c->target == 0.0f || (c->target * c->last_target < 0.0f))
+    {
+        /* 停车指令，或正反转切换：残留积分没有意义，直接清零 */
+        c->integ = 0.0f;
+    }
+    else if (fabsf(c->target) < fabsf(c->last_target) && fabsf(c->last_target) > 1.0f)
+    {
+        /* 同向降速：积分按目标比例收缩，高速攒下的积分不会原封不动带到低速。
+         * 分摊到每次 PID_Update 里做，所以线性减速的斜坡也会逐拍等比缩放 */
+        c->integ *= (c->target / c->last_target);
+    }
+    c->last_target = c->target;
+
     /* ===================== 4. 计算误差：目标转速和实际转速的差值 ===================== */
     /* 把上一轮的误差保存到err1，给微分项D使用 */
     c->err1 = c->err0;
@@ -269,15 +280,21 @@ if (!c->enable || c->stalled)
      * 否则 kd 的数值含义会随控制周期变化。kd=0 时该项无效 */
     D = c->kd * (c->err0 - c->err1) / CTRL_DT;
 
-    /* ===================== 6. 积分I项，带积分防饱和保护 ===================== */
-    /* 只有输出没有顶到最大限幅的时候，才累加积分，防止积分饱和。
-     * 标准位置式：累加的是 e*T（单位 rpm·秒），不是「每调用一次加一次 e」 */
-    if (c->out < OUT_MAX && c->out > OUT_MIN)
+    /* ===================== 6. 积分I项：方向防饱和 + 大幅降速惯性期防退过头 ===================== */
+    /* 同向大幅降速初期（例如 100 -> 20，轮子还在惯性滑行、反向误差 >15 rpm），
+     * 暂停退积分，避免 ki 变大后在滑行的这零点几秒里把积分退成负数，导致落到 10 rpm 再爬回来 */
+    if (!(fabsf(c->err0) > 15.0f && (c->target * c->err0 < 0.0f)))
     {
-        float lim = INT_LIMIT(c->ki);
-        c->integ += c->err0 * CTRL_DT;
-        if (c->integ >  lim) c->integ =  lim; // 积分上限限制
-        if (c->integ < -lim) c->integ = -lim; // 积分下限限制
+        /* 只拦「继续加剧饱和」的方向；顶到限幅时仍然允许反方向退积分 */
+        if ((c->out < OUT_MAX || c->err0 < 0.0f) &&
+            (c->out > OUT_MIN || c->err0 > 0.0f))
+        {
+            /* 标准位置式：累加的是 e*T（单位 rpm·秒），不是「每调用一次加一次 e」 */
+            float lim = INT_LIMIT(c->ki);
+            c->integ += c->err0 * CTRL_DT;
+            if (c->integ >  lim) c->integ =  lim; // 积分上限限制
+            if (c->integ < -lim) c->integ = -lim; // 积分下限限制
+        }
     }
     /* 积分项输出，用来消除稳态静差 */
     I = c->ki * c->integ;
@@ -285,6 +302,12 @@ if (!c->enable || c->stalled)
     /* ===================== 7. P+I+D合并输出，总幅度限幅 ===================== */
     /* 三项相加得到PID原始输出 */
     out = P + I + D;
+
+    /* 同向降速时不让电机反接急刹（避免 TB6612 频繁换向冲击齿轮箱），靠惯性自然减速。
+     * 这条必须在 OUT_SLEW 之前，否则下面会把钳到 0 的值再按斜率拉回去 */
+    if (c->target > 0.0f && out < 0.0f) out = 0.0f;
+    if (c->target < 0.0f && out > 0.0f) out = 0.0f;
+
     /* 输出上限限幅 */
     if (out > OUT_MAX) out = OUT_MAX;
     /* 输出下限限幅 */
@@ -324,5 +347,6 @@ void PID_SetParam(PID_CH *c, float kp, float ki, float kd)
     c->ki = ki;
     c->kd = kd;
     c->integ = 0.0f;
+    c->last_target = c->target;
 }
 
