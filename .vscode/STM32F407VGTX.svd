@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device schemaVersion="1.1" xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xs:noNamespaceSchemaLocation="CMSIS-SVD.xsd">
+  <name>STM32F407VGTX</name>
+  <version>1.0</version>
+  <description>Minimal STM32F407 register map for clock and motor diagnosis</description>
+  <addressUnitBits>8</addressUnitBits>
+  <width>32</width>
+  <size>32</size>
+  <access>read-write</access>
+  <resetValue>0x00000000</resetValue>
+  <resetMask>0xFFFFFFFF</resetMask>
+  <peripherals>
+    <peripheral>
+      <name>RCC</name>
+      <description>Reset and clock control</description>
+      <baseAddress>0x40023800</baseAddress>
+      <addressBlock>
+        <offset>0</offset>
+        <size>0x400</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <registers>
+        <register>
+          <name>CR</name>
+          <description>Clock control register</description>
+          <addressOffset>0x0</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <fields>
+            <field><name>HSION</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>HSIRDY</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>HSEON</name><bitOffset>16</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>HSERDY</name><bitOffset>17</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>HSEBYP</name><bitOffset>18</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>CSSON</name><bitOffset>19</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>PLLON</name><bitOffset>24</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>PLLRDY</name><bitOffset>25</bitOffset><bitWidth>1</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>PLLCFGR</name>
+          <description>PLL configuration register</description>
+          <addressOffset>0x4</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <fields>
+            <field><name>PLLM</name><bitOffset>0</bitOffset><bitWidth>6</bitWidth></field>
+            <field><name>PLLN</name><bitOffset>6</bitOffset><bitWidth>9</bitWidth></field>
+            <field><name>PLLP</name><bitOffset>16</bitOffset><bitWidth>2</bitWidth></field>
+            <field><name>PLLSRC</name><bitOffset>22</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>PLLQ</name><bitOffset>24</bitOffset><bitWidth>4</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>CFGR</name>
+          <description>Clock configuration register</description>
+          <addressOffset>0x8</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <fields>
+            <field><name>SW</name><bitOffset>0</bitOffset><bitWidth>2</bitWidth></field>
+            <field><name>SWS</name><bitOffset>2</bitOffset><bitWidth>2</bitWidth></field>
+            <field><name>HPRE</name><bitOffset>4</bitOffset><bitWidth>4</bitWidth></field>
+            <field><name>PPRE1</name><bitOffset>10</bitOffset><bitWidth>3</bitWidth></field>
+            <field><name>PPRE2</name><bitOffset>13</bitOffset><bitWidth>3</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>AHB1ENR</name>
+          <description>AHB1 peripheral clock enable register</description>
+          <addressOffset>0x30</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <fields>
+            <field><name>GPIOAEN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>GPIOBEN</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>GPIOCEN</name><bitOffset>2</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>GPIODEN</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>GPIOEEN</name><bitOffset>4</bitOffset><bitWidth>1</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>APB1ENR</name>
+          <description>APB1 peripheral clock enable register</description>
+          <addressOffset>0x40</addressOffset>
+          <size>32</size>
+          <access>read-write</access>
+          <fields>
+            <field><name>TIM2EN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>TIM3EN</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>TIM4EN</name><bitOffset>2</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>TIM5EN</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>GPIOA</name>
+      <description>General purpose IO A</description>
+      <baseAddress>0x40020000</baseAddress>
+      <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register><name>MODER</name><description>Mode register</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>ODR</name><description>Output data register</description><addressOffset>0x14</addressOffset><size>32</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>GPIOB</name>
+      <description>General purpose IO B</description>
+      <baseAddress>0x40020400</baseAddress>
+      <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register><name>MODER</name><description>Mode register</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>ODR</name><description>Output data register</description><addressOffset>0x14</addressOffset><size>32</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>GPIOD</name>
+      <description>General purpose IO D</description>
+      <baseAddress>0x40020C00</baseAddress>
+      <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register><name>MODER</name><description>Mode register</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>ODR</name><description>Output data register</description><addressOffset>0x14</addressOffset><size>32</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>GPIOE</name>
+      <description>General purpose IO E</description>
+      <baseAddress>0x40021000</baseAddress>
+      <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register><name>MODER</name><description>Mode register</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>OTYPER</name><description>Output type register</description><addressOffset>0x4</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>ODR</name><description>Output data register</description><addressOffset>0x14</addressOffset><size>32</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>TIM2</name>
+      <description>General purpose timer 2</description>
+      <baseAddress>0x40000000</baseAddress>
+      <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register><name>CCMR1</name><description>Capture compare mode register 1</description><addressOffset>0x18</addressOffset><size>32</size><access>read-write</access>
+          <fields><field><name>OC1M</name><bitOffset>4</bitOffset><bitWidth>3</bitWidth></field><field><name>OC1PE</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field></fields>
+        </register>
+        <register><name>CR1</name><description>Control register 1</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>ARR</name><description>Auto reload register</description><addressOffset>0x2C</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCR1</name><description>Capture compare register 1</description><addressOffset>0x34</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCER</name><description>Capture compare enable register</description><addressOffset>0x20</addressOffset><size>32</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>TIM3</name>
+      <description>General purpose timer 3</description>
+      <baseAddress>0x40000400</baseAddress>
+      <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register><name>CCMR1</name><description>Capture compare mode register 1</description><addressOffset>0x18</addressOffset><size>32</size><access>read-write</access>
+          <fields><field><name>OC1M</name><bitOffset>4</bitOffset><bitWidth>3</bitWidth></field><field><name>OC1PE</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field></fields>
+        </register>
+        <register><name>CR1</name><description>Control register 1</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCER</name><description>Capture compare enable register</description><addressOffset>0x20</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>ARR</name><description>Auto reload register</description><addressOffset>0x2C</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCR1</name><description>Capture compare register 1</description><addressOffset>0x34</addressOffset><size>32</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>TIM4</name>
+      <description>General purpose timer 4</description>
+      <baseAddress>0x40000800</baseAddress>
+      <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register><name>CCMR1</name><description>Capture compare mode register 1</description><addressOffset>0x18</addressOffset><size>32</size><access>read-write</access>
+          <fields><field><name>OC1M</name><bitOffset>4</bitOffset><bitWidth>3</bitWidth></field><field><name>OC1PE</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field></fields>
+        </register>
+        <register><name>CR1</name><description>Control register 1</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCER</name><description>Capture compare enable register</description><addressOffset>0x20</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>ARR</name><description>Auto reload register</description><addressOffset>0x2C</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCR1</name><description>Capture compare register 1</description><addressOffset>0x34</addressOffset><size>32</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>TIM5</name>
+      <description>General purpose timer 5</description>
+      <baseAddress>0x40000C00</baseAddress>
+      <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register><name>CCMR1</name><description>Capture compare mode register 1</description><addressOffset>0x18</addressOffset><size>32</size><access>read-write</access>
+          <fields><field><name>OC1M</name><bitOffset>4</bitOffset><bitWidth>3</bitWidth></field><field><name>OC1PE</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field></fields>
+        </register>
+        <register><name>CR1</name><description>Control register 1</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCER</name><description>Capture compare enable register</description><addressOffset>0x20</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>ARR</name><description>Auto reload register</description><addressOffset>0x2C</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCR1</name><description>Capture compare register 1</description><addressOffset>0x34</addressOffset><size>32</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>GPIOC</name>
+      <description>General purpose IO C</description>
+      <baseAddress>0x40020800</baseAddress>
+      <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register><name>MODER</name><description>Mode register</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>ODR</name><description>Output data register</description><addressOffset>0x14</addressOffset><size>32</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+    <peripheral>
+      <name>TIM8</name>
+      <description>Advanced control timer 8</description>
+      <baseAddress>0x40010400</baseAddress>
+      <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+      <registers>
+        <register><name>CR1</name><description>Control register 1</description><addressOffset>0x0</addressOffset><size>32</size><access>read-write</access>
+          <fields><field><name>CEN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields>
+        </register>
+        <register><name>CCMR1</name><description>Capture compare mode register 1</description><addressOffset>0x18</addressOffset><size>32</size><access>read-write</access>
+          <fields><field><name>OC1M</name><bitOffset>4</bitOffset><bitWidth>3</bitWidth></field><field><name>OC2M</name><bitOffset>12</bitOffset><bitWidth>3</bitWidth></field></fields>
+        </register>
+        <register><name>CCMR2</name><description>Capture compare mode register 2</description><addressOffset>0x1C</addressOffset><size>32</size><access>read-write</access>
+          <fields><field><name>OC3M</name><bitOffset>4</bitOffset><bitWidth>3</bitWidth></field><field><name>OC4M</name><bitOffset>12</bitOffset><bitWidth>3</bitWidth></field></fields>
+        </register>
+        <register><name>CCER</name><description>Capture compare enable register</description><addressOffset>0x20</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>ARR</name><description>Auto reload register</description><addressOffset>0x2C</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCR1</name><description>Capture compare register 1</description><addressOffset>0x34</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCR2</name><description>Capture compare register 2</description><addressOffset>0x38</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCR3</name><description>Capture compare register 3</description><addressOffset>0x3C</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>CCR4</name><description>Capture compare register 4</description><addressOffset>0x40</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>BDTR</name><description>Break and dead time register</description><addressOffset>0x44</addressOffset><size>32</size><access>read-write</access>
+          <fields><field><name>MOE</name><bitOffset>15</bitOffset><bitWidth>1</bitWidth></field></fields>
+        </register>
+      </registers>
+    </peripheral>
+  </peripherals>
+</device>

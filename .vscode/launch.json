@@ -1,0 +1,40 @@
+{
+    // 由 dap.ps1 自动生成 —— 按 F5 即可编译并进入调试
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "DAPLink 调试 (OpenOCD)",
+            "type": "cortex-debug",
+            "request": "launch",
+            "cwd": "${workspaceFolder}",
+            "executable": "${workspaceFolder}/build/Debug/xiao_bu_bing_xuan_zhuan.elf",
+            "servertype": "openocd",
+            "configFiles": [
+                "${workspaceFolder}/openocd_dap.cfg"
+            ],
+            "gdbPath": "D:/code/tools/xpack-arm-none-eabi-gcc-15.2.1-1.1/bin/arm-none-eabi-gdb.exe",
+            "svdFile": "D:/code/tools/dap/svd/STM32F407.svd",
+            "runToEntryPoint": "main",
+            "preLaunchTask": "build",
+            "showDevDebugOutput": "none",
+            "liveWatch": {
+                "enabled": true,
+                "samplesPerSecond": 4
+            }
+        },
+        {
+            "name": "DAPLink 附加 (attach)",
+            "type": "cortex-debug",
+            "request": "attach",
+            "cwd": "${workspaceFolder}",
+            "executable": "${workspaceFolder}/build/Debug/xiao_bu_bing_xuan_zhuan.elf",
+            "servertype": "openocd",
+            "configFiles": [
+                "${workspaceFolder}/openocd_dap.cfg"
+            ],
+            "gdbPath": "D:/code/tools/xpack-arm-none-eabi-gcc-15.2.1-1.1/bin/arm-none-eabi-gdb.exe",
+            "svdFile": "D:/code/tools/dap/svd/STM32F407.svd",
+            "showDevDebugOutput": "none"
+        }
+    ]
+}
