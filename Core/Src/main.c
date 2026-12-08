@@ -26,6 +26,7 @@
 #include "Motor.h"
 #include "chassis.h"
 #include "delay.h"
+#include "uart.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -100,13 +101,26 @@ int main(void)
 
   /* 编码器 + PID + 电机驱动一次性初始化，目标速度默认为 0（不动作） */
   Chassis_Init();
+  Uart_Init();   /* 串口初始化，等待第一个字符 */
 
   delay_ms(20);
-  Chassis_SetSpeed(0.0f, 0.0f, 0.0f);
+  //Chassis_SetSpeed(0.0f, 0.0f, 0.0f);
   
-  //Chassis_Forward(30);
+  //Chassis_Forward(0);
   
-  //Chassis_MoveDistance(0.0f, 0.0f);
+  //Chassis_SpinDrive(0.0f, 65.0f);
+  
+  //Chassis_MoveDistance(0.0f, 40.0f);
+
+  //Chassis_SpinDrive(45.0f, 30.0f);   // 前进 45 轮速，同时自旋 30（6.8 s 一圈）
+  //Chassis_SpinDrive(0.0f,  30.0f);   // 纯直行（θ 恒 0，等价于原来 Forward）
+  //Chassis_SpinDriveStop();           // 斜坡收尾
+
+  //Chassis_SetSpeed(0, -30, 0);
+
+  //Chassis_SpinDrive(0, 30);
+
+  //Chassis_SpinDrive(25.0f, 50.0f);
 
   /* ---- 闭环测试：确认四个轮子的编码器符号都和转向一致后，再取消注释 ----
    *   Chassis_Forward(50.0f);   轮子 50rpm 前进（电机轴 1500rpm）
@@ -126,6 +140,7 @@ int main(void)
     /* 四路速度闭环：读编码器 -> 算实际转速 -> PI 调节 -> 写 PWM
      * 内部按 10ms 节拍运行，与下面的 delay_ms(10) 对应 */
     Chassis_Update();
+    //Uart_Poll();   /* 串口数字停顿 50ms 后自动执行（不用发回车） */
 
   }
   /* USER CODE END 3 */

@@ -4,8 +4,12 @@
 #include "Motor.h"
 #include "mecanum.h"
 #include "tim.h"
+#include <math.h>
+
 
 static void Chassis_DistanceUpdate(void);
+
+static void Chassis_SpinDriveUpdate(void);
 
 static float Chassis_ClampRpm(float rpm)
 {
@@ -53,6 +57,8 @@ void Chassis_Update(void)
     PID_Update(&chM3);
     PID_Update(&chM4);
 
+    Chassis_SpinDriveUpdate();
+
     Chassis_DistanceUpdate();
 }
 
@@ -68,6 +74,23 @@ void Chassis_Update(void)
 #define DIST_SLOW_ZONE   0.03f
 // 减速最低转速，低于这个转速电机容易卡死、进入死区不走，所以限制下限
 #define DIST_MIN_RPM     70.0f
+
+
+
+/* ---------------- 边走直线边自旋 ---------------- */
+static uint8_t  sd_on    = 0;
+static float    sd_v_tgt = 0, sd_s_tgt = 0;   /* 目标：前进 / 自旋，单位轮速 rpm */
+static float    sd_v_now = 0, sd_s_now = 0;   /* 斜坡后 */
+static float    sd_th    = 0;                 /* 世界系航向，弧度 */
+static uint32_t sd_tick  = 0;
+
+volatile float  g_spin_deg = 0;               /* Watch：当前航向 */
+volatile float  g_spin_w   = 0;               /* Watch：实测自旋 °/s */
+
+#define SPIN_THETA_K   1.84f   /* 实测标定：S=50 时四轮差稳定 50rpm，10 圈 39.14s→92.0°/s，K=92/50=1.84 */
+#define SPIN_RAMP      0.15f    /* 每 10ms 逼近 15%，约 0.2s 起转 */
+
+
 
 static int32_t dist_start   = 0;   // 启动定距时，记录的编码器初始平均值
 static float   dist_target  = 0.0f; // 本次要走的目标距离，单位米（正数前进，负数后退）
@@ -98,6 +121,10 @@ void Chassis_MoveDistance(float meters, float rpm)
     dist_target  = meters;
     // 保存转速的绝对值，后面统一用方向符号控制正反走
     dist_rpm     = (rpm > 0.0f) ? rpm : -rpm;
+
+    sd_on = 0; sd_v_now = 0; 
+    sd_s_now = 0;
+
     // 标记定距任务开始运行
     dist_running = 1;
 
@@ -201,6 +228,59 @@ void Chassis_Stop(void)
 {
     Chassis_SetMotorRpm(0.0f, 0.0f, 0.0f, 0.0f);
 }
+
+
+void Chassis_SpinDrive(float v_rpm, float spin_rpm)
+{
+    if (!sd_on) { sd_th = 0.0f; sd_v_now = 0.0f; sd_s_now = 0.0f; }  /* 以起步车头为基准 */
+    sd_v_tgt = v_rpm;
+    sd_s_tgt = spin_rpm;
+    sd_on    = 1;
+    sd_tick  = HAL_GetTick();
+}
+
+void Chassis_SpinDriveStop(void)
+{
+    sd_v_tgt = 0.0f;
+    sd_s_tgt = 0.0f;
+}
+
+static void Chassis_SpinDriveUpdate(void)
+{
+    uint32_t now;
+    float dt, k, w_dps, vx, vy;
+
+    if (!sd_on) return;
+
+    now = HAL_GetTick();
+    dt  = (float)(now - sd_tick) * 0.001f;
+    if (dt < 0.009f) return;                 /* 10ms 节拍，不能每个 while 都算 */
+    sd_tick = now;
+
+    if (dist_running) { sd_on = 0; sd_v_now = 0.0f; sd_s_now = 0.0f; return; }
+
+    /* 斜坡：直接阶跃会让四轮同时侧滑，车先"搓"一下 */
+    sd_v_now += (sd_v_tgt - sd_v_now) * SPIN_RAMP;
+    sd_s_now += (sd_s_tgt - sd_s_now) * SPIN_RAMP;
+
+    /* 航向用编码器实测反解：平移项全部抵消，只剩自旋 */
+    k     = (chM3.actual + chM4.actual - chM1.actual - chM2.actual) * 0.25f;
+    w_dps = k * SPIN_THETA_K;
+    g_spin_w = w_dps;
+
+    sd_th += w_dps * 0.0174533f * dt;
+    if (sd_th >  3.1415927f) sd_th -= 6.2831853f;
+    if (sd_th < -3.1415927f) sd_th += 6.2831853f;
+    g_spin_deg = sd_th * 57.29578f;
+
+    /* 世界系速度 -> 车体系 */
+    vx =  sd_v_now * cosf(sd_th);
+    vy = -sd_v_now * sinf(sd_th) * CHASSIS_VY_SIGN;
+
+    Chassis_SetSpeed(vx, vy, sd_s_now / WHEEL_R);
+}
+
+
 
 void Chassis_SetSpeed(float vx, float vy, float w)
 {

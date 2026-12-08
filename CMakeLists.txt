@@ -70,4 +70,7 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
     # Add user defined libraries
     motor
+    # 数学库：cosf/sinf 需要。必须写在 motor 之后，
+    # 否则静态库解析符号时扫不到 -lm，报 undefined reference to `cosf'
+    m
 )

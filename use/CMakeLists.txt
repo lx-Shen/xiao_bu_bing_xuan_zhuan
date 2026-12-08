@@ -2,7 +2,8 @@
 # 自动收集本目录下所有 .c，新增文件无需修改此文件
 file(GLOB USER_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.c)
 
-add_library(motor STATIC ${USER_SOURCES})
+add_library(motor STATIC ${USER_SOURCES}
+    uart.h)
 
 # PUBLIC: 链接 motor 的目标会自动获得 -Iuse
 target_include_directories(motor PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

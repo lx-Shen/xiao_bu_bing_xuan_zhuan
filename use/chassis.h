@@ -20,6 +20,10 @@ extern "C" {
 #define CHASSIS_SPIN_M3      (-1)
 #define CHASSIS_SPIN_M4      (-1)
 
+/* 横移方向：实测车往反方向平移就改成 -1.0f */
+#define CHASSIS_VY_SIGN   (+1.0f)
+
+
 /* 一次性初始化：编码器 -> PID -> 电机驱动，顺序不能调换 */
 void Chassis_Init(void);
 
@@ -44,6 +48,12 @@ void Chassis_Forward(float wheel_rpm);
 
 /* 原地旋转：wheel_rpm 为正转一个方向，为负转另一个方向 */
 void Chassis_Spin(float wheel_rpm);
+
+void Chassis_SpinDrive(float v_rpm, float spin_rpm);
+void Chassis_SpinDriveStop(void);
+extern volatile float g_spin_deg;
+extern volatile float g_spin_w;
+
 
 /* 停车（目标给 0，PID 会把速度拉回 0 并保持） */
 void Chassis_Stop(void);

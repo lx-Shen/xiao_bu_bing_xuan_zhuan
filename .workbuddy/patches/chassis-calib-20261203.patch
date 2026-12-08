@@ -1,0 +1,104 @@
+diff --git a/use/chassis.c b/use/chassis.c
+index 13a0274..2b24716 100644
+--- a/use/chassis.c
++++ b/use/chassis.c
+@@ -60,14 +60,33 @@ void Chassis_Update(void)
+ /* ---------------- 定距行驶 ---------------- */
+ // 轮子直径，单位：米
+ #define WHEEL_DIA_M      0.1878f
+-// 轮子转一圈，编码器产生多少个脉冲（一圈脉冲数）
++// 轮子转一圈，编码器产生多少个脉冲（11 线 × 4 倍频 × 30 减速比）
+ #define PULSE_PER_REV    1320.0f
+-// 每走1米需要多少编码器脉冲： 一圈脉冲 ÷ 轮子周长(πD)
+-#define PULSE_PER_METER  (PULSE_PER_REV / (3.14159265f * WHEEL_DIA_M))  /* 2644 脉冲/米 */
+-// 剩余距离小于这个值（0.15米），就进入减速区，线性降速
+-#define DIST_SLOW_ZONE   0.03f
+-// 减速最低转速，低于这个转速电机容易卡死、进入死区不走，所以限制下限
+-#define DIST_MIN_RPM     70.0f
++// 理论值：每走1米需要多少编码器脉冲 = 一圈脉冲 ÷ 轮子周长(πD)
++//   1320 / (π × 0.1878) = 2237
++// 注意：这里算出来是 2237，但下面的注释原先是 2644，说明轮径或编码器线数历史上被改过。
++//   任何一项和实车不符，定距就会按同样比例缩短/放长，所以最终必须用实测值覆盖。
++#define PULSE_PER_METER_THEORY  (PULSE_PER_REV / (3.14159265f * WHEEL_DIA_M))
++
++/* 实际使用的标定系数，单位：编码器脉冲 / 米。
++ * 它就是「尺子上的刻度密度」：走 1 米路，四轮平均会累加多少个计数。
++ * 这个值偏小 → 同样的脉冲会算成更远 → 还没走到就停车（当前症状）。
++ *
++ * 当前取 3290：从「指令 1.0m、实测只走 0.68m」反推出来，属于经验值（含轮子滑移），
++ * 先用它把量程拉正，再用卷尺复标一次取更准的数。
++ * 复标公式：真值 = 停车瞬间 g_dist_pulses ÷ 卷尺量出的实际米数。
++ * 用调试器 Watch 直接改这个变量即时生效，不用重新编译；满意后再把数值写回这里。 */
++volatile float g_pulse_per_meter = 3290.0f;
++
++/* 调试观察量：定距过程中实时刷新，Watch 里看这两个就能直接算出真实系数 */
++volatile int32_t g_dist_pulses = 0;    /* 本次定距累计脉冲（四轮平均，带符号） */
++volatile float   g_dist_m      = 0.0f; /* 按当前系数换算出的「以为走了多远」 */
++
++// 剩余距离小于这个值就进入减速区（与下面注释一致，原来写成 0.03 等于没有减速区）
++#define DIST_SLOW_ZONE   0.15f
++// 减速区内的最低转速。必须低于常用巡航速度，否则「最低速」比巡航还快，
++// 最后几厘米反而会加速冲过去（原来写 70，而巡航只有 40，就是这个症状）
++#define DIST_MIN_RPM     20.0f
+ 
+ static int32_t dist_start   = 0;   // 启动定距时，记录的编码器初始平均值
+ static float   dist_target  = 0.0f; // 本次要走的目标距离，单位米（正数前进，负数后退）
+@@ -123,8 +142,18 @@ float Chassis_GetDistance(void)
+ {
+     // 当前编码器平均 - 起点编码器 = 脉冲差值
+     int32_t d = Chassis_EncoderAvg() - dist_start;
++
++    /* 调试用：Watch 里看这两个量就能直接反算标定系数 */
++    g_dist_pulses = d;
++
++    if (g_pulse_per_meter < 1.0f)
++    {
++        return 0.0f;   /* 防止 Watch 里误改成 0 导致除零 */
++    }
++
+     // 脉冲数 ÷ 每米脉冲数 = 米数
+-    return (float)d / PULSE_PER_METER;
++    g_dist_m = (float)d / g_pulse_per_meter;
++    return g_dist_m;
+ }
+ 
+ /* 每个控制周期推进一步，必须在四个 PID_Update 之后调用 */
+@@ -156,7 +185,7 @@ static void Chassis_DistanceUpdate(void)
+ 
+     // 默认指令转速 = 设置的基准转速
+     cmd = dist_rpm;
+-    // 剩余距离进入减速区（小于0.15m），线性减速
++    // 剩余距离进入减速区（小于 DIST_SLOW_ZONE），线性减速
+     if (remain < DIST_SLOW_ZONE)
+     {
+         // 比例降速：越靠近终点，转速越低
+@@ -166,6 +195,12 @@ static void Chassis_DistanceUpdate(void)
+         {
+             cmd = DIST_MIN_RPM;
+         }
++        // 但绝不能超过本次巡航速度：巡航行 40 rpm 时，最后几厘米不能被"最低速"顶到 70，
++        // 否则临近终点反而加速，冲过目标位置
++        if (cmd > dist_rpm)
++        {
++            cmd = dist_rpm;
++        }
+     }
+     // 输出带方向的转速给底盘前进函数
+     Chassis_Forward(dir * cmd);
+diff --git a/use/chassis.h b/use/chassis.h
+index 1ef9347..d873599 100644
+--- a/use/chassis.h
++++ b/use/chassis.h
+@@ -31,6 +31,12 @@ void Chassis_MoveDistance(float meters, float rpm);
+ uint8_t Chassis_MoveDone(void);        /* 1 = 已到位 */
+ float Chassis_GetDistance(void);     /* 已走距离，单位米，带符号 */
+ 
++/* 定距标定：g_pulse_per_meter 是「每米编码器脉冲数」，用调试器 Watch 直接改这个变量
++ * 立即生效，不用重新编译。真值 = 停车瞬间 g_dist_pulses ÷ 卷尺量出的实际米数 */
++extern volatile float   g_pulse_per_meter;
++extern volatile int32_t g_dist_pulses;  /* 本次定距累计脉冲（四轮平均） */
++extern volatile float   g_dist_m;       /* 按当前系数换算出的距离，单位米 */
++
+ 
+ 
+ /* 直接给电机轴目标转速（内部单位），超出 CHASSIS_RPM_MAX 自动限幅 */

@@ -1,0 +1,138 @@
+diff --git a/use/chassis.c b/use/chassis.c
+index 13a0274..d176025 100644
+--- a/use/chassis.c
++++ b/use/chassis.c
+@@ -4,8 +4,10 @@
+ #include "Motor.h"
+ #include "mecanum.h"
+ #include "tim.h"
++#include <math.h>
+ 
+ static void Chassis_DistanceUpdate(void);
++static void Chassis_SpinUpdate(void);
+ 
+ static float Chassis_ClampRpm(float rpm)
+ {
+@@ -53,21 +55,22 @@ void Chassis_Update(void)
+     PID_Update(&chM3);
+     PID_Update(&chM4);
+ 
++    Chassis_SpinUpdate();
+     Chassis_DistanceUpdate();
+ }
+ 
+ 
+ /* ---------------- 定距行驶 ---------------- */
+ // 轮子直径，单位：米
+-#define WHEEL_DIA_M      0.1878f
++#define WHEEL_DIA_M      0.09779f
+ // 轮子转一圈，编码器产生多少个脉冲（一圈脉冲数）
+ #define PULSE_PER_REV    1320.0f
+ // 每走1米需要多少编码器脉冲： 一圈脉冲 ÷ 轮子周长(πD)
+ #define PULSE_PER_METER  (PULSE_PER_REV / (3.14159265f * WHEEL_DIA_M))  /* 2644 脉冲/米 */
+ // 剩余距离小于这个值（0.15米），就进入减速区，线性降速
+-#define DIST_SLOW_ZONE   0.03f
++#define DIST_SLOW_ZONE   0.15f
+ // 减速最低转速，低于这个转速电机容易卡死、进入死区不走，所以限制下限
+-#define DIST_MIN_RPM     70.0f
++#define DIST_MIN_RPM     20.0f
+ 
+ static int32_t dist_start   = 0;   // 启动定距时，记录的编码器初始平均值
+ static float   dist_target  = 0.0f; // 本次要走的目标距离，单位米（正数前进，负数后退）
+@@ -230,3 +233,70 @@ void Chassis_SetSpeed(float vx, float vy, float w)
+     /* 送进底盘：仍然走限幅函数，作为最后一道保险 */
+     Chassis_SetMotorRpm(tar1, tar2, tar3, tar4);
+ }
++
++
++/* ================= 靶车自旋（RM「小陀螺」的底盘部分） =================
++ * 只让底盘以恒定角速度持续自转，当移动靶用；不需要云台，也不需要陀螺仪。
++ * 原理就是给 Chassis_SetSpeed 的 w 一个恒定值：四轮目标 = ±w × WHEEL_R，
++ * 所以「轮速」和 w 的换算永远是 w = 轮速 ÷ WHEEL_R，跟轮径无关。
++ *
++ * 用法：main 里 Chassis_Init() 之后调用一次 Chassis_SpinEnable(1)，之后
++ *       Chassis_Update() 每拍自动维持；Chassis_SpinEnable(0) 带斜坡停转。
++ * 注意：自旋会和「定距行驶 / Chassis_Forward」抢四轮目标，不能同时用，
++ *       所以下面有 dist_running 的互锁。 */
++#define SPIN_WHEEL_RPM_DEFAULT   80.0f   /* 自旋时四轮目标轮速（rpm），直接改这里调速 */
++#define SPIN_RAMP_K              0.15f   /* 每 10ms 逼近 15%，约 0.2s 起转/停转 */
++
++static uint8_t spin_on        = 0;                  /* 1 = 正在自旋 */
++static float   spin_wheel_rpm = SPIN_WHEEL_RPM_DEFAULT;
++static float   spin_w         = 0.0f;               /* 当前下发的 w（斜坡中间量） */
++static uint32_t spin_tick     = 0;                  /* 自旋斜坡的 10ms 节拍 */
++
++void Chassis_SpinEnable(uint8_t on)
++{
++    spin_on = on ? 1 : 0;
++}
++
++void Chassis_SetSpinRpm(float rpm)
++{
++    spin_wheel_rpm = (rpm >= 0.0f) ? rpm : -rpm;
++}
++
++static void Chassis_SpinUpdate(void)
++{
++    float tgt;
++    uint32_t now = HAL_GetTick();
++
++    /* 定距任务优先级更高，避免两套逻辑互相覆盖 */
++    if (dist_running)
++    {
++        spin_w = 0.0f;
++        return;
++    }
++
++    /* 必须按 10ms 节拍跑：Chassis_Update 在主循环里每微秒调用一次，
++     * 直接把斜坡写在这里会瞬间冲到目标值 */
++    if ((uint32_t)(now - spin_tick) < 10)
++    {
++        return;
++    }
++    spin_tick = now;
++
++    /* w 与轮速的关系：Mecanum_Inv 里 tar = ±w × WHEEL_R，
++     * 所以想让轮子跑 N rpm，w 必须给 N / WHEEL_R */
++    tgt = spin_on ? (spin_wheel_rpm / WHEEL_R) : 0.0f;
++
++    spin_w += (tgt - spin_w) * SPIN_RAMP_K;
++    if (fabsf(spin_w - tgt) < 0.5f)
++    {
++        spin_w = tgt;    /* 收敛后贴死，避免 0 附近留个极小的残余目标 */
++    }
++
++    /* 已经停稳（且不是刚打开）就不再写目标，把控制权还给其他模式 */
++    if (!spin_on && spin_w == 0.0f)
++    {
++        return;
++    }
++
++    Chassis_SetSpeed(0.0f, 0.0f, spin_w);
++}
+diff --git a/use/chassis.h b/use/chassis.h
+index 1ef9347..4ba1081 100644
+--- a/use/chassis.h
++++ b/use/chassis.h
+@@ -11,7 +11,7 @@ extern "C" {
+ #define CHASSIS_GEAR_RATIO   30.0f
+ 
+ /* 单轮目标转速上限（电机轴 rpm），防止指令打错把车甩出去 */
+-#define CHASSIS_RPM_MAX      100.0f
++#define CHASSIS_RPM_MAX      130.0f
+ 
+ /* 原地旋转时四个轮子的转向分配：实测不对就改这里的 +1 / -1，
+  * 原则是「左侧两轮同向、右侧两轮反向」 */
+@@ -45,6 +45,12 @@ void Chassis_Forward(float wheel_rpm);
+ /* 原地旋转：wheel_rpm 为正转一个方向，为负转另一个方向 */
+ void Chassis_Spin(float wheel_rpm);
+ 
++/* 靶车自旋（RM 小陀螺的底盘部分）：打开后底盘以恒定角速度持续自转，
++ * 由 Chassis_Update 每拍自动维持，带 0.2s 起转/停转斜坡。
++ * 与定距行驶、Chassis_Forward 互斥（会抢四轮目标） */
++void Chassis_SpinEnable(uint8_t on);   /* 1 = 开始自旋，0 = 停转 */
++void Chassis_SetSpinRpm(float rpm);    /* 自旋时四轮目标轮速，默认 80 rpm */
++
+ /* 停车（目标给 0，PID 会把速度拉回 0 并保持） */
+ void Chassis_Stop(void);
+ 

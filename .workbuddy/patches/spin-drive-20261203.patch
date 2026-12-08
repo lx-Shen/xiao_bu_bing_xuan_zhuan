@@ -1,0 +1,266 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 138e574..95c33af 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -70,4 +70,7 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
+ 
+     # Add user defined libraries
+     motor
++    # 必须在 motor 之后再写一次 m：隐式链接里的 -lm 排在 libmotor.a 前面，
++    # chassis.c 用到 cosf/sinf 时会被判定未定义（链接顺序问题）
++    m
+ )
+diff --git a/use/chassis.c b/use/chassis.c
+index 13a0274..52f7403 100644
+--- a/use/chassis.c
++++ b/use/chassis.c
+@@ -4,8 +4,42 @@
+ #include "Motor.h"
+ #include "mecanum.h"
+ #include "tim.h"
++#include <math.h>
+ 
+ static void Chassis_DistanceUpdate(void);
++static void Chassis_SpinDriveUpdate(void);
++
++/* ---------------- 边走直线边自旋（小陀螺行进）配置 ---------------- */
++/* 与 PID 同频，10ms 一拍。必须按时基走，不能每进一次 while 都算，
++ * 否则斜坡系数和航向积分都会失控 */
++#define SPIN_DRIVE_HZ        100
++#define SPIN_DRIVE_DT        (1.0f / (float)SPIN_DRIVE_HZ)
++#define SPIN_DRIVE_PERIOD    (1000 / SPIN_DRIVE_HZ)
++
++/* 起转/收尾斜坡：每拍逼近 15%，约 0.2 s 到 95%。
++ * 直接阶跃会让四个轮子同时横向打滑，车先「搓」一下才转起来 */
++#define SPIN_DRIVE_RAMP      0.15f
++
++/* 航向积分的几何修正系数。
++ * 1.0 = 认为 WHEEL_R(0.318) 和 WHEEL_DIA_M(0.1878) 都是真值。
++ * 自旋一圈的实测秒数与理论不符时，按 k = 理论秒数 / 实测秒数 修正 */
++#define SPIN_THETA_K         1.0f
++
++/* 逻辑 w>0 在实车上是否真的逆时针。
++ * 若首次测试发现转向相反（车画圈越跑越偏），把它改成 -1.0f 即可，
++ * 不用动逆解也不用改接线 */
++#define SPIN_YAW_SIGN        (+1.0f)
++
++static uint8_t  sd_on    = 0;      /* 1 = 自旋行进模式激活 */
++static float    sd_v_tgt = 0.0f;   /* 目标前进轮速（负=后退） */
++static float    sd_s_tgt = 0.0f;   /* 目标自旋分量（轮速单位） */
++static float    sd_v_now = 0.0f;   /* 斜坡后的前进分量 */
++static float    sd_s_now = 0.0f;   /* 斜坡后的自旋分量 */
++static float    sd_theta = 0.0f;   /* 车体累计航向，弧度 */
++static uint32_t sd_tick  = 0;      /* 上一拍时间戳 */
++
++volatile float  g_spin_deg = 0.0f; /* 调试：当前航向（度） */
++volatile float  g_spin_w   = 0.0f; /* 调试：编码器反解的车体自旋角速度（度/秒） */
+ 
+ static float Chassis_ClampRpm(float rpm)
+ {
+@@ -54,6 +88,7 @@ void Chassis_Update(void)
+     PID_Update(&chM4);
+ 
+     Chassis_DistanceUpdate();
++    Chassis_SpinDriveUpdate();   /* 边走直线边自旋，未开启时立刻返回 */
+ }
+ 
+ 
+@@ -92,6 +127,11 @@ static int32_t Chassis_EncoderAvg(void)
+  */
+ void Chassis_MoveDistance(float meters, float rpm)
+ {
++    /* 定距与自旋行进互锁：定距优先，自旋让位 */
++    sd_on    = 0;
++    sd_v_now = 0.0f;
++    sd_s_now = 0.0f;
++
+     // 记录当前编码器平均值，作为本次行程起点
+     dist_start   = Chassis_EncoderAvg();
+     // 保存目标距离
+@@ -171,8 +211,109 @@ static void Chassis_DistanceUpdate(void)
+     Chassis_Forward(dir * cmd);
+ }
+ 
++/* ---------------- 边走直线边自旋（小陀螺行进） ---------------- */
+ 
++/**
++ * @brief  开启/修改「边走直线边自旋」
++ * @param  v_rpm   ：前进分量，单位轮速 rpm，负数后退
++ * @param  spin_rpm：自旋分量，单位轮速 rpm，正负决定转向
++ * @note   两者共用 CHASSIS_RPM_MAX 的预算，峰值需求是
++ *         sqrt(2)*|v_rpm| + |spin_rpm| <= CHASSIS_RPM_MAX（vx/vy 在车体系里随航向旋转，
++ *         45 度时两轴分量叠加，需求最大）。推荐 v=45、spin=30，峰值 93.6，留 6% 余量
++ */
++void Chassis_SpinDrive(float v_rpm, float spin_rpm)
++{
++    if (!sd_on)
++    {
++        /* 每次从静止起步都把航向归零，基准就是当前车头方向 */
++        sd_theta = 0.0f;
++        sd_v_now = 0.0f;
++        sd_s_now = 0.0f;
++    }
++    sd_v_tgt = v_rpm;
++    sd_s_tgt = spin_rpm;
++    sd_on    = 1;
++    sd_tick  = HAL_GetTick();
++}
++
++/**
++ * @brief  停车指令：目标清零，由斜坡平滑收尾，不硬断
++ */
++void Chassis_SpinDriveStop(void)
++{
++    sd_v_tgt = 0.0f;
++    sd_s_tgt = 0.0f;
++}
++
++uint8_t Chassis_SpinDriveActive(void)
++{
++    return sd_on;
++}
++
++/* 每个控制周期推进一步，由 Chassis_Update 调用 */
++static void Chassis_SpinDriveUpdate(void)
++{
++    uint32_t now;
++    float w_act, w_rad, vx, vy;
+ 
++    if (!sd_on)
++    {
++        return;
++    }
++
++    now = HAL_GetTick();
++    if ((uint32_t)(now - sd_tick) < SPIN_DRIVE_PERIOD)
++    {
++        return;
++    }
++    sd_tick = now;
++
++    /* 定距任务在跑就让位，避免两边同时写四轮目标 */
++    if (dist_running)
++    {
++        sd_on    = 0;
++        sd_v_now = 0.0f;
++        sd_s_now = 0.0f;
++        return;
++    }
++
++    /* 1. 斜坡逼近目标 */
++    sd_v_now += (sd_v_tgt - sd_v_now) * SPIN_DRIVE_RAMP;
++    sd_s_now += (sd_s_tgt - sd_s_now) * SPIN_DRIVE_RAMP;
++
++    /* 2. 航向积分：没有陀螺仪，用四轮实际转速反解车体真实自旋角速度
++     *    由逆解 M3+M4-M1-M2 = 4*WHEEL_R*w 得 w = (M3+M4-M1-M2)/(4R)，
++     *    再由 轮速(rpm)*pi*D/60 得线速度、除以 R 得角速度。
++     *    用编码器而不是指令值：打滑时实际转角小，积分出的角度也小，
++     *    方向不会越跑越偏 */
++    w_act = (chM3.actual + chM4.actual - chM1.actual - chM2.actual) / (4.0f * WHEEL_R);
++    w_rad = w_act * (3.14159265f * WHEEL_DIA_M / 60.0f);
++    g_spin_w  = w_rad * 57.29578f;
++    sd_theta += w_rad * SPIN_DRIVE_DT * SPIN_THETA_K;
++
++    /* 归一化到 ±pi，长时间运行也不必担心精度 */
++    if (sd_theta >  3.14159265f) sd_theta -= 6.28318531f;
++    if (sd_theta < -3.14159265f) sd_theta += 6.28318531f;
++    g_spin_deg = sd_theta * 57.29578f;
++
++    /* 3. 世界系恒向速度 -> 车体系：车体转了 theta，速度矢量就反向补 theta，
++     *    地面上看行进方向不变 = 走直线。补偿量全部落在 vy（横移）上，
++     *    这一步依赖逆解里那条横移项，缺了就只能画弧 */
++    vx =  sd_v_now * cosf(sd_theta * SPIN_YAW_SIGN);
++    vy = -sd_v_now * sinf(sd_theta * SPIN_YAW_SIGN);
++
++    Chassis_SetSpeed(vx, vy, sd_s_now / WHEEL_R);
++
++    /* 4. 收尾：目标已清零且实际也降下来了，退出模式 */
++    if (sd_v_tgt == 0.0f && sd_s_tgt == 0.0f &&
++        fabsf(sd_v_now) < 0.5f && fabsf(sd_s_now) < 0.5f)
++    {
++        Chassis_Stop();
++        sd_on    = 0;
++        sd_v_now = 0.0f;
++        sd_s_now = 0.0f;
++    }
++}
+ 
+ void Chassis_SetMotorRpm(float rpmM1, float rpmM2, float rpmM3, float rpmM4)
+ {
+@@ -194,7 +335,9 @@ void Chassis_Forward(float wheel_rpm)
+ 
+ void Chassis_Spin(float wheel_rpm)
+ {
+-    Chassis_SetSpeed(0.0f, 0.0f, wheel_rpm);   /* vy=0, vx=0，只给自转 */
++    /* 参数是「轮子 rpm」，而逆解里 w 的单位是 rpm/WHEEL_R，必须除一次再下发。
++     * 以前直接透传，导致 Chassis_Spin(40) 实际只有 12.7 rpm（隐藏的 3.14 倍缩水） */
++    Chassis_SetSpeed(0.0f, 0.0f, wheel_rpm / WHEEL_R);
+ }
+ 
+ void Chassis_Stop(void)
+diff --git a/use/chassis.h b/use/chassis.h
+index 1ef9347..9e30f87 100644
+--- a/use/chassis.h
++++ b/use/chassis.h
+@@ -42,9 +42,20 @@ void Chassis_SetWheelRpm(float rpmM1, float rpmM2, float rpmM3, float rpmM4);
+ /* 四个轮子同速前进（负数后退） */
+ void Chassis_Forward(float wheel_rpm);
+ 
+-/* 原地旋转：wheel_rpm 为正转一个方向，为负转另一个方向 */
++/* 原地旋转：wheel_rpm 为正转一个方向，为负转另一个方向（单位：轮速 rpm） */
+ void Chassis_Spin(float wheel_rpm);
+ 
++/* 边走直线边自旋（小陀螺行进）：
++ *   v_rpm  前进分量（负=后退），spin_rpm 自旋分量，均为轮速 rpm
++ *   调用一次即持续执行，航向由四轮编码器反解积分，地面行进方向保持直线
++ *   建议 v=45 / spin=30（峰值需求 93.6 < CHASSIS_RPM_MAX，留余量） */
++void Chassis_SpinDrive(float v_rpm, float spin_rpm);
++void Chassis_SpinDriveStop(void);      /* 平滑收尾停车 */
++uint8_t Chassis_SpinDriveActive(void); /* 1 = 模式激活中 */
++
++extern volatile float g_spin_deg;      /* 调试：当前航向（度） */
++extern volatile float g_spin_w;        /* 调试：编码器反解的自旋角速度（度/秒） */
++
+ /* 停车（目标给 0，PID 会把速度拉回 0 并保持） */
+ void Chassis_Stop(void);
+ 
+diff --git a/use/mecanum.c b/use/mecanum.c
+index 5c40f41..595017b 100644
+--- a/use/mecanum.c
++++ b/use/mecanum.c
+@@ -1,11 +1,29 @@
+ #include "mecanum.h"
+ 
++/**
++ * @brief  麦轮逆运动学：底盘三轴速度 -> 四个轮子目标转速
++ * @param  vx：前进为正（单位与轮速 rpm 一致）
++ * @param  vy：向左为正
++ * @param  w ：逆时针（俯视）为正，单位 rpm/WHEEL_R
++ * @retval v1~v4：M1~M4 目标轮速。约定 M1、M2 为左侧，M3、M4 为右侧
++ *         （依据：自旋时左侧两轮与右侧两轮反向）
++ *
++ * 标准 X 型布局：同一侧的前后轮在「前进」时同速、在「横移」时反向，
++ * 所以 vy 项必须在同一侧内交叉取号。原来四个式子都写 +SQRT2*vy，
++ * 等于把 vy 也当成前进用，横移项整个丢失：
++ *     原式 vx 项 = (+,-,+,-) -> 左前正/左后负/右前正/右后负，四轮互顶，车身只会拧
++ *     原式 vy 项 = (+,+,+,+) -> 实际成了「前进」
++ * 缺了横移就做不到「车体自旋的同时沿世界系直线前进」——只能画弧。
++ *
++ * 自旋那一路的符号和原来一致（左 -w、右 +w），所以 Chassis_Spin 的转向不变。
++ * 编码器反解自旋量仍然成立：M3+M4-M1-M2 = 4*WHEEL_R*w
++ */
+ void Mecanum_Inv(float vx, float vy, float w, float *v1, float *v2, float *v3, float *v4)
+ {
+-    *v1 = SQRT2 *vx + SQRT2 *vy - w * WHEEL_R;
+-    *v2 = -SQRT2 *vx + SQRT2 *vy - w *WHEEL_R;
+-    *v3 = SQRT2 *vx + SQRT2 *vy + w * WHEEL_R;
+-    *v4 = -SQRT2 *vx + SQRT2 *vy + w *WHEEL_R;
++    float k = w * WHEEL_R;
+ 
++    *v1 = vx - vy - k;   /* 左前 */
++    *v2 = vx + vy - k;   /* 左后 */
++    *v3 = vx + vy + k;   /* 右前 */
++    *v4 = vx - vy + k;   /* 右后 */
+ }
+-    
+\ No newline at end of file
