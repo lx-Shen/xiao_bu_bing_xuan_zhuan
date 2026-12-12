@@ -4,6 +4,8 @@
 #include "Motor.h"
 #include "mecanum.h"
 #include "tim.h"
+#include "gpio.h"
+#include "gyro.h"
 #include <math.h>
 
 
@@ -23,6 +25,25 @@ static float Chassis_ClampRpm(float rpm)
     }
     return rpm;
 }
+
+
+/* ---------------- 边走直线边自旋 ---------------- */
+static uint8_t  sd_on    = 0;
+static float    sd_v_tgt = 0, sd_s_tgt = 0;   /* 目标：前进 / 自旋，单位轮速 rpm */
+static float    sd_v_now = 0, sd_s_now = 0;   /* 斜坡后 */
+static float    sd_th    = 0;                 /* 世界系航向，弧度 */
+static uint32_t sd_tick  = 0;
+static float    sd_yaw0  = 0;        /* 起跑瞬间的陀螺仪累计角，度 */
+static uint8_t  sd_need_yaw0 = 0;
+
+volatile float  g_spin_deg = 0;               /* Watch：当前航向 */
+volatile float  g_spin_w   = 0;               /* Watch：实测自旋 °/s */
+
+#define SPIN_THETA_K   1.84f   /* 实测标定：S=50 时四轮差稳定 50rpm，10 圈 39.14s→92.0°/s，K=92/50=1.84 */
+#define SPIN_RAMP      0.15f    /* 每 10ms 逼近 15%，约 0.2s 起转 */
+#define SPIN_GYRO_SIGN   (+1.0f)   /* 逆时针转为正时 +1，反了改 -1 */
+
+
 
 void Chassis_Init(void)
 {
@@ -48,10 +69,17 @@ void Chassis_Init(void)
 
     /* 4. 目标先给 0，上电不动作 */
     Chassis_Stop();
+    Gyro_Init();
 }
 
 void Chassis_Update(void)
 {
+    Gyro_Poll();  /* 解析陀螺仪数据，更新 g_spin_deg / g_spin_w */
+
+    /* 调试量：不管跑不跑都更新，上电手转车就能在 Watch 里看到 */
+    g_spin_deg = (Gyro_YawTotal() - sd_yaw0) * SPIN_GYRO_SIGN;
+    g_spin_w   = Gyro_Rate();
+
     PID_Update(&chM1);
     PID_Update(&chM2);
     PID_Update(&chM3);
@@ -77,18 +105,6 @@ void Chassis_Update(void)
 
 
 
-/* ---------------- 边走直线边自旋 ---------------- */
-static uint8_t  sd_on    = 0;
-static float    sd_v_tgt = 0, sd_s_tgt = 0;   /* 目标：前进 / 自旋，单位轮速 rpm */
-static float    sd_v_now = 0, sd_s_now = 0;   /* 斜坡后 */
-static float    sd_th    = 0;                 /* 世界系航向，弧度 */
-static uint32_t sd_tick  = 0;
-
-volatile float  g_spin_deg = 0;               /* Watch：当前航向 */
-volatile float  g_spin_w   = 0;               /* Watch：实测自旋 °/s */
-
-#define SPIN_THETA_K   1.84f   /* 实测标定：S=50 时四轮差稳定 50rpm，10 圈 39.14s→92.0°/s，K=92/50=1.84 */
-#define SPIN_RAMP      0.15f    /* 每 10ms 逼近 15%，约 0.2s 起转 */
 
 
 
@@ -232,7 +248,8 @@ void Chassis_Stop(void)
 
 void Chassis_SpinDrive(float v_rpm, float spin_rpm)
 {
-    if (!sd_on) { sd_th = 0.0f; sd_v_now = 0.0f; sd_s_now = 0.0f; }  /* 以起步车头为基准 */
+    if (!sd_on) { sd_th = 0.0f; sd_v_now = 0.0f; sd_s_now = 0.0f;
+              sd_need_yaw0 = 1; }   /* 基准等陀螺仪有数据再记 */
     sd_v_tgt = v_rpm;
     sd_s_tgt = spin_rpm;
     sd_on    = 1;
@@ -246,15 +263,28 @@ void Chassis_SpinDriveStop(void)
 }
 
 static void Chassis_SpinDriveUpdate(void)
-{
+{      
     uint32_t now;
-    float dt, k, w_dps, vx, vy;
+    float dt, vx, vy;
 
-    if (!sd_on) return;
+    if (!sd_on) return;                        /* 1. 没在跑，什么都不碰 */
+
+    if (!Gyro_Ok())                            /* 2. 掉线只停自旋这条路 */
+    {
+        Chassis_SetSpeed(0.0f, 0.0f, 0.0f);
+        return;
+    }
+
+    if (sd_need_yaw0)                          /* 3. 陀螺仪活了，第一拍记基准 */
+    {
+        sd_yaw0      = Gyro_YawTotal();
+        g_spin_deg   = 0.0f;
+        sd_need_yaw0 = 0;
+    }
 
     now = HAL_GetTick();
     dt  = (float)(now - sd_tick) * 0.001f;
-    if (dt < 0.009f) return;                 /* 10ms 节拍，不能每个 while 都算 */
+    if (dt < 0.009f) return;                   /* 10ms 节拍，不能每个 while 都算 */
     sd_tick = now;
 
     if (dist_running) { sd_on = 0; sd_v_now = 0.0f; sd_s_now = 0.0f; return; }
@@ -263,15 +293,7 @@ static void Chassis_SpinDriveUpdate(void)
     sd_v_now += (sd_v_tgt - sd_v_now) * SPIN_RAMP;
     sd_s_now += (sd_s_tgt - sd_s_now) * SPIN_RAMP;
 
-    /* 航向用编码器实测反解：平移项全部抵消，只剩自旋 */
-    k     = (chM3.actual + chM4.actual - chM1.actual - chM2.actual) * 0.25f;
-    w_dps = k * SPIN_THETA_K;
-    g_spin_w = w_dps;
-
-    sd_th += w_dps * 0.0174533f * dt;
-    if (sd_th >  3.1415927f) sd_th -= 6.2831853f;
-    if (sd_th < -3.1415927f) sd_th += 6.2831853f;
-    g_spin_deg = sd_th * 57.29578f;
+    sd_th = g_spin_deg * 0.0174533f;           /* 航向已在 Chassis_Update 里算好 */
 
     /* 世界系速度 -> 车体系 */
     vx =  sd_v_now * cosf(sd_th);
@@ -279,6 +301,7 @@ static void Chassis_SpinDriveUpdate(void)
 
     Chassis_SetSpeed(vx, vy, sd_s_now / WHEEL_R);
 }
+
 
 
 

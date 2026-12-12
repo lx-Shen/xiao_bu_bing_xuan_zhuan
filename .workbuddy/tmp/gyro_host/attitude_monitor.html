@@ -1,0 +1,1252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GROY Studio — Pure H7 VQF 姿态上位机</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #080b10;
+    --bg-grad: radial-gradient(1200px 600px at 15% -10%, rgba(56, 189, 248, 0.08), transparent 60%),
+               radial-gradient(900px 500px at 90% 0%, rgba(52, 211, 153, 0.06), transparent 55%);
+    --surface: rgba(17, 22, 33, 0.92);
+    --surface-2: #161d2b;
+    --surface-3: #1d2638;
+    --canvas: #06090e;
+    --border: rgba(148, 163, 184, 0.14);
+    --border-hi: rgba(56, 189, 248, 0.45);
+    --fg: #eef2f8;
+    --muted: #8492a9;
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --rose: #fb7185;
+    --violet: #a78bfa;
+    --shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+    --radius: 12px;
+    --mono: "Cascadia Mono", "JetBrains Mono", "Consolas", ui-monospace, monospace;
+    --sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; min-height: 100vh;
+    background: var(--bg); background-image: var(--bg-grad);
+    color: var(--fg); font-family: var(--sans); font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app {
+    max-width: 1520px; margin: 0 auto; padding: 12px 14px 18px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+
+  /* ---- Top Toolbar (Foxglove / Betaflight style) ---- */
+  .topbar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 9px 14px; box-shadow: var(--shadow);
+    backdrop-filter: blur(12px);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-right: 8px; }
+  .brand-mark {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: linear-gradient(135deg, #0ea5e9, #34d399);
+    display: grid; place-items: center; font-weight: 800; color: #04131c;
+    font-family: var(--mono); font-size: 13px; box-shadow: 0 0 18px rgba(56,189,248,0.28);
+  }
+  .brand h1 { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: 0.02em; }
+  .brand .sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+
+  .sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
+  .ctrl-group { display: flex; align-items: center; gap: 6px; }
+  .ctrl-label { font-size: 11px; color: var(--muted); }
+
+  select, input[type="number"], input[type="text"] {
+    background: var(--surface-2); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 7px; padding: 5px 9px; font-family: var(--mono); font-size: 12px;
+    outline: none; transition: border-color .15s;
+  }
+  select:hover, input:hover, select:focus, input:focus { border-color: var(--border-hi); }
+
+  button {
+    font-family: var(--sans); font-size: 12px; font-weight: 600;
+    padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border);
+    background: var(--surface-2); color: var(--fg); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+    transition: all .15s ease;
+  }
+  button:hover:not(:disabled) { background: var(--surface-3); border-color: var(--border-hi); transform: translateY(-0.5px); }
+  button:active:not(:disabled) { transform: translateY(0); }
+  button:disabled { opacity: .42; cursor: not-allowed; }
+  button.primary {
+    background: linear-gradient(135deg, #38bdf8, #0ea5e9); color: #04131f;
+    border-color: transparent; box-shadow: 0 2px 12px rgba(56, 189, 248, 0.28);
+  }
+  button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+  button.danger { background: rgba(251, 113, 133, 0.16); border-color: rgba(251,113,133,0.45); color: var(--rose); }
+  button.amber { background: rgba(251, 191, 36, 0.16); border-color: rgba(251,191,36,0.45); color: var(--amber); }
+  button.emerald { background: rgba(52, 211, 153, 0.16); border-color: rgba(52,211,153,0.45); color: var(--emerald); }
+  button.sm { padding: 4px 9px; font-size: 11px; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-family: var(--mono); font-size: 11px;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+  }
+  .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .pill.ok { color: var(--emerald); border-color: rgba(52,211,153,0.4); background: rgba(52,211,153,0.08); }
+  .pill.ok .dot { background: var(--emerald); box-shadow: 0 0 8px var(--emerald); }
+  .pill.warn { color: var(--amber); border-color: rgba(251,191,36,0.4); background: rgba(251,191,36,0.08); }
+  .pill.warn .dot { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+  .pill.err { color: var(--rose); border-color: rgba(251,113,133,0.45); background: rgba(251,113,133,0.1); }
+  .pill.err .dot { background: var(--rose); box-shadow: 0 0 8px var(--rose); }
+
+  /* ---- Telemetry Cards ---- */
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 980px) { .cards { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 11px 13px; box-shadow: var(--shadow);
+    position: relative; overflow: hidden;
+  }
+  .card::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2.5px;
+    background: var(--card-accent, var(--cyan));
+  }
+  .card-hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+  .card-title { font-size: 12px; font-weight: 700; letter-spacing: 0.03em; display: flex; align-items: center; gap: 7px; }
+  .card-sub { font-size: 10px; color: var(--muted); font-family: var(--mono); font-weight: 400; }
+
+  .rpy-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+  .metric {
+    background: var(--surface-2); border: 1px solid rgba(148,163,184,0.08);
+    border-radius: 8px; padding: 6px 9px;
+  }
+  .metric .k { font-size: 10px; font-family: var(--mono); font-weight: 700; letter-spacing: 0.08em; }
+  .metric .v {
+    font-family: var(--mono); font-size: 21px; font-weight: 700;
+    font-variant-numeric: tabular-nums; text-align: right; margin-top: 2px;
+  }
+  .card-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--border);
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+  }
+  .card-foot b { font-size: 13px; color: var(--fg); font-variant-numeric: tabular-nums; }
+
+  /* ---- Main Workspace Grid ---- */
+  .main-grid { display: grid; grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); gap: 10px; }
+  @media (max-width: 1060px) { .main-grid { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 11px 12px; box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .panel-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .panel-hdr h2 {
+    margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.04em;
+    color: var(--fg); display: flex; align-items: center; gap: 7px;
+  }
+  .panel-hdr .hint { font-size: 11px; color: var(--muted); font-weight: 400; }
+
+  .viz-stack { display: grid; grid-template-rows: 265px 190px; gap: 8px; }
+  .canvas-box {
+    position: relative; background: var(--canvas); border: 1px solid var(--border);
+    border-radius: 9px; overflow: hidden;
+  }
+  .canvas-box canvas { width: 100%; height: 100%; display: block; }
+  .canvas-tag {
+    position: absolute; top: 8px; left: 10px; font-family: var(--mono); font-size: 10px;
+    color: var(--muted); background: rgba(8,11,16,0.72); padding: 2px 7px;
+    border-radius: 5px; border: 1px solid var(--border); pointer-events: none;
+  }
+
+  /* ---- Oscilloscope ---- */
+  .chart-box { height: 345px; }
+  .legend-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .leg-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px; border-radius: 6px; font-family: var(--mono); font-size: 11px;
+    background: var(--surface-2); border: 1px solid var(--border); cursor: pointer;
+    user-select: none; transition: opacity .15s, border-color .15s;
+  }
+  .leg-pill.off { opacity: 0.35; }
+  .leg-swatch { width: 10px; height: 3px; border-radius: 2px; }
+
+  /* ---- Stats Strip (BMI vs LSM Quality Comparison) ---- */
+  .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .stat-cell {
+    background: var(--surface-2); border: 1px solid rgba(148,163,184,0.08);
+    border-radius: 8px; padding: 6px 9px; font-family: var(--mono);
+  }
+  .stat-cell .k { font-size: 10px; color: var(--muted); }
+  .stat-cell .v { font-size: 13px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+  /* ---- Bottom Tools ---- */
+  .bot-grid { display: grid; grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); gap: 10px; }
+  @media (max-width: 1060px) { .bot-grid { grid-template-columns: 1fr; } }
+
+  .mt-out {
+    background: var(--canvas); border: 1px solid var(--border); border-radius: 8px;
+    padding: 9px 11px; font-family: var(--mono); font-size: 11.5px; line-height: 1.6;
+    color: var(--muted); min-height: 68px;
+  }
+  .mt-out b { color: var(--fg); }
+  .log-box {
+    background: var(--canvas); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; font-family: var(--mono); font-size: 11px; line-height: 1.5;
+    height: 102px; overflow-y: auto; color: #b7c5db;
+  }
+  .log-box .ts { color: var(--muted); margin-right: 6px; }
+  .log-box .ok { color: var(--emerald); }
+  .log-box .err { color: var(--rose); }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">VQ</div>
+      <div>
+        <h1>GROY Studio</h1>
+        <div class="sub">Pure H7 VQF · BMI088 / LSM6DSV16X · 23B @ 100Hz</div>
+      </div>
+    </div>
+
+    <div class="sep"></div>
+
+    <div class="ctrl-group" id="bridgePortGroup" style="display:none">
+      <span class="ctrl-label">串口</span>
+      <select id="portSelect" style="min-width:92px"></select>
+      <button class="sm" id="btnRefresh" title="刷新串口">↻</button>
+    </div>
+
+    <div class="ctrl-group">
+      <span class="ctrl-label">波特率</span>
+      <select id="baudSelect">
+        <option value="115200" selected>115200</option>
+        <option value="230400">230400</option>
+        <option value="460800">460800</option>
+        <option value="921600">921600</option>
+      </select>
+    </div>
+
+    <button id="btnConnect" class="primary">连接串口</button>
+    <button id="btnDemo">仿真演示</button>
+    <button id="btnRec">● 录制 CSV</button>
+
+    <div style="flex:1"></div>
+
+    <span id="fpsText" style="font-family:var(--mono);font-size:11px;color:var(--muted)">0 Hz · ERR 0</span>
+    <span id="connPill" class="pill"><span class="dot"></span><span id="connText">未连接</span></span>
+  </header>
+
+  <!-- Telemetry Cards -->
+  <section class="cards">
+    <div class="card" style="--card-accent: var(--cyan); background: linear-gradient(180deg, rgba(56,189,248,0.08) 0%, var(--surface) 45%)">
+      <div class="card-hdr">
+        <div class="card-title">FUSED 融合主输出 <span class="card-sub">0.2 BMI + 0.8 LSM · VQF</span></div>
+        <span id="pillFused" class="pill"><span class="dot"></span>等待数据</span>
+      </div>
+      <div class="rpy-grid">
+        <div class="metric"><div class="k" style="color:var(--rose)">ROLL</div><div class="v" id="f-r">—</div></div>
+        <div class="metric"><div class="k" style="color:var(--emerald)">PITCH</div><div class="v" id="f-p">—</div></div>
+        <div class="metric"><div class="k" style="color:var(--cyan)">YAW</div><div class="v" id="f-y">—</div></div>
+      </div>
+      <div class="card-foot">
+        <span>连续偏航累计 (Unwrapped)</span>
+        <b id="f-t" style="color:var(--cyan)">—</b>
+      </div>
+    </div>
+
+    <div class="card" style="--card-accent: var(--emerald)">
+      <div class="card-hdr">
+        <div class="card-title">BMI088 <span class="card-sub">单路 · Pure H7 VQF</span></div>
+        <span id="pillBmi" class="pill"><span class="dot"></span>等待数据</span>
+      </div>
+      <div class="rpy-grid">
+        <div class="metric"><div class="k" style="color:var(--rose)">ROLL</div><div class="v" id="b-r">—</div></div>
+        <div class="metric"><div class="k" style="color:var(--emerald)">PITCH</div><div class="v" id="b-p">—</div></div>
+        <div class="metric"><div class="k" style="color:var(--cyan)">YAW</div><div class="v" id="b-y">—</div></div>
+      </div>
+      <div class="card-foot">
+        <span>连续偏航累计 (Unwrapped)</span>
+        <b id="b-t" style="color:var(--emerald)">—</b>
+      </div>
+    </div>
+
+    <div class="card" style="--card-accent: var(--amber)">
+      <div class="card-hdr">
+        <div class="card-title">LSM6DSV16X <span class="card-sub">单路 · Pure H7 VQF</span></div>
+        <span id="pillLsm" class="pill"><span class="dot"></span>等待数据</span>
+      </div>
+      <div class="rpy-grid">
+        <div class="metric"><div class="k" style="color:var(--rose)">ROLL</div><div class="v" id="l-r">—</div></div>
+        <div class="metric"><div class="k" style="color:var(--emerald)">PITCH</div><div class="v" id="l-p">—</div></div>
+        <div class="metric"><div class="k" style="color:var(--cyan)">YAW</div><div class="v" id="l-y">—</div></div>
+      </div>
+      <div class="card-foot">
+        <span>连续偏航累计 (Unwrapped)</span>
+        <b id="l-t" style="color:var(--amber)">—</b>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Visuals -->
+  <section class="main-grid">
+    <!-- Left: 3D PCB + Garmin PFD -->
+    <div class="panel">
+      <div class="panel-hdr">
+        <h2>3D 姿态模型 &amp; 飞行仪表 <span class="hint">拖拽旋转视角 · 双击复位</span></h2>
+        <select id="vizChannel">
+          <option value="fused" selected>FUSED 融合</option>
+          <option value="bmi">BMI088</option>
+          <option value="lsm">LSM6DSV16X</option>
+        </select>
+      </div>
+      <div class="viz-stack">
+        <div class="canvas-box">
+          <canvas id="cv3d"></canvas>
+          <div class="canvas-tag" id="tag3d">3D PCB · NWU</div>
+        </div>
+        <div class="canvas-box">
+          <canvas id="cvPfd"></canvas>
+          <div class="canvas-tag">PFD 地平仪 &amp; 航向带</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: VOFA+ / Foxglove Oscilloscope -->
+    <div class="panel">
+      <div class="panel-hdr">
+        <h2>实时波形示波器</h2>
+        <div class="ctrl-group">
+          <select id="plotMode">
+            <option value="rpy_fused" selected>RPY (FUSED 融合)</option>
+            <option value="cmp_yaw">Yaw 三路对比 (FUSED/BMI/LSM)</option>
+            <option value="cmp_total">连续偏航三路对比</option>
+            <option value="rpy_bmi">RPY (BMI088)</option>
+            <option value="rpy_lsm">RPY (LSM6DSV16X)</option>
+          </select>
+          <select id="plotScale">
+            <option value="180" selected>±180°</option>
+            <option value="90">±90°</option>
+            <option value="30">±30°</option>
+            <option value="10">±10°</option>
+            <option value="auto">自动</option>
+          </select>
+          <button class="sm" id="btnPause">暂停</button>
+          <button class="sm" id="btnClear">清屏</button>
+        </div>
+      </div>
+
+      <div class="legend-bar" id="legendBar"></div>
+
+      <div class="canvas-box chart-box">
+        <canvas id="cvChart"></canvas>
+      </div>
+
+      <!-- Live Noise & Drift Comparison Strip -->
+      <div class="stats-grid">
+        <div class="stat-cell"><div class="k">FUSED 抖动 (RMS)</div><div class="v" id="st-fused-rms" style="color:var(--cyan)">—</div></div>
+        <div class="stat-cell"><div class="k">BMI / LSM 抖动 (RMS)</div><div class="v" id="st-bl-rms">—</div></div>
+        <div class="stat-cell"><div class="k">FUSED 融合源状态</div><div class="v" id="st-fused-src" style="color:var(--emerald)">—</div></div>
+        <div class="stat-cell"><div class="k">累计偏航差 |BMI−LSM|</div><div class="v" id="st-abs-diff" style="color:var(--amber)">—</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Bottom Tools -->
+  <section class="bot-grid">
+    <div class="panel">
+      <div class="panel-hdr">
+        <h2>多圈 / 定角 Z 轴刻度标定</h2>
+        <div class="ctrl-group">
+          <span class="ctrl-label">目标(°)</span>
+          <input type="number" id="mtTarget" value="360" step="90" style="width:76px">
+          <button class="sm" id="btnMtStart">标记起点</button>
+          <button class="sm emerald" id="btnMtCalc">计算误差</button>
+        </div>
+      </div>
+      <div class="mt-out" id="mtOut">
+        静止待 <b>READY</b> 后点击「标记起点」，精确旋转目标角度（如 360° 或 1800°）后点击「计算误差」，自动计算建议的 <b>GYRO_TRIM_Z</b> 系数。
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-hdr">
+        <h2>串口日志 &amp; 启动标定信息</h2>
+        <button class="sm" id="btnClearLog">清空日志</button>
+      </div>
+      <div class="log-box" id="logBox"></div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const wrap180 = d => ((((d + 180) % 360) + 360) % 360) - 180;
+  const fmt = (v, n = 2) => (v >= 0 ? '+' : '') + v.toFixed(n) + '°';
+
+  // ---- State ----
+  let useBridge = false;
+  let connected = false;
+  let demoTimer = null;
+  let serialPort = null, serialReader = null, sseSource = null;
+  let paused = false;
+  let recording = false;
+  let csvRows = [];
+  let recT0 = 0;
+
+  let badChecksums = 0;
+  let frameCounter = 0;
+  let lastFpsTime = performance.now();
+  let currentHz = 0;
+
+  const state = {
+    fused: { r: 0, p: 0, y: 0, t: 0, s: 0, seen: false },
+    bmi:   { r: 0, p: 0, y: 0, t: 0, s: 0, seen: false },
+    lsm:   { r: 0, p: 0, y: 0, t: 0, s: 0, seen: false },
+  };
+
+  const MAX_HIST = 500;
+  const hist = {
+    fr: [], fp: [], fy: [], ft: [],
+    br: [], bp: [], by: [], bt: [],
+    lr: [], lp: [], ly: [], lt: [],
+  };
+  const hiddenSeries = new Set();
+  let hoverX = null;
+
+  // 3D camera orbit
+  let camYaw = -0.58, camPitch = 0.42;
+  let dragging = false, dragX = 0, dragY = 0;
+
+  // Multi-turn markers
+  let mtStart = null;
+
+  // ---- Logging ----
+  function addLog(text, cls = '') {
+    const box = $('logBox');
+    const now = new Date();
+    const ts = now.toTimeString().slice(0, 8);
+    const div = document.createElement('div');
+    div.innerHTML = `<span class="ts">[${ts}]</span><span class="${cls}">${text.replace(/</g, '&lt;')}</span>`;
+    box.appendChild(div);
+    if (box.childNodes.length > 200) box.removeChild(box.firstChild);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  // ---- Binary + ASCII Stream Parser (for Web Serial mode) ----
+  let rxBuf = new Uint8Array(0);
+  let asciiBuf = '';
+  function feedBytes(chunk) {
+    const merged = new Uint8Array(rxBuf.length + chunk.length);
+    merged.set(rxBuf, 0);
+    merged.set(chunk, rxBuf.length);
+    let i = 0;
+    while (i < merged.length) {
+      if (merged[i] === 0x5A) {
+        if (i + 1 >= merged.length) break;
+        if (merged[i + 1] === 0xA5) {
+          if (i + 23 > merged.length) break;
+          let sum = 0;
+          for (let k = 0; k < 20; k++) sum += merged[i + k];
+          if ((sum & 0xFF) === merged[i + 20] && merged[i + 21] === 0x0D && merged[i + 22] === 0x0A) {
+            const dv = new DataView(merged.buffer, merged.byteOffset + i + 3, 16);
+            handleFrame({
+              ch: merged[i + 2],
+              roll: dv.getFloat32(0, true),
+              pitch: dv.getFloat32(4, true),
+              yaw: dv.getFloat32(8, true),
+              total: dv.getFloat32(12, true),
+              status: merged[i + 19],
+            });
+            i += 23;
+            continue;
+          } else {
+            badChecksums++;
+            i++;
+            continue;
+          }
+        }
+      }
+      const b = merged[i++];
+      if (b === 0x0A) {
+        const line = asciiBuf.trim();
+        if (line) addLog(line);
+        asciiBuf = '';
+      } else if (b >= 0x20 && b <= 0x7E) {
+        asciiBuf += String.fromCharCode(b);
+        if (asciiBuf.length > 220) asciiBuf = '';
+      }
+    }
+    rxBuf = merged.slice(i);
+  }
+
+  function handleFrame(f) {
+    frameCounter++;
+    if (recording) {
+      const dt = ((performance.now() - recT0) / 1000).toFixed(4);
+      csvRows.push(`${dt},${f.ch},${f.roll.toFixed(4)},${f.pitch.toFixed(4)},${f.yaw.toFixed(4)},${f.total.toFixed(4)},${f.status}`);
+    }
+    if (f.ch === 0) {
+      state.fused = { r: f.roll, p: f.pitch, y: f.yaw, t: f.total, s: f.status, seen: true };
+      if (!paused) {
+        pushHist('fr', f.roll); pushHist('fp', f.pitch); pushHist('fy', f.yaw); pushHist('ft', f.total);
+      }
+    } else if (f.ch === 1) {
+      state.bmi = { r: f.roll, p: f.pitch, y: f.yaw, t: f.total, s: f.status, seen: true };
+      if (!paused) {
+        pushHist('br', f.roll); pushHist('bp', f.pitch); pushHist('by', f.yaw); pushHist('bt', f.total);
+      }
+    } else if (f.ch === 2) {
+      state.lsm = { r: f.roll, p: f.pitch, y: f.yaw, t: f.total, s: f.status, seen: true };
+      if (!paused) {
+        pushHist('lr', f.roll); pushHist('lp', f.pitch); pushHist('ly', f.yaw); pushHist('lt', f.total);
+      }
+    }
+  }
+
+  function pushHist(k, v) {
+    const arr = hist[k];
+    arr.push(v);
+    if (arr.length > MAX_HIST) arr.shift();
+  }
+
+  // ---- Bridge Auto-Detection ----
+  async function detectBridge() {
+    if (!location.protocol.startsWith('http')) return;
+    try {
+      const r = await fetch('/api/ports');
+      if (!r.ok) return;
+      const data = await r.json();
+      useBridge = true;
+      $('bridgePortGroup').style.display = 'flex';
+      populatePorts(data.ports || []);
+      addLog(`已连接到本地串口桥接服务 (${data.backend || 'Win32'})`, 'ok');
+    } catch (_) {}
+  }
+
+  function populatePorts(ports) {
+    const sel = $('portSelect');
+    const prev = sel.value;
+    sel.innerHTML = '';
+    if (!ports.length) {
+      const opt = document.createElement('option');
+      opt.value = ''; opt.textContent = '无串口';
+      sel.appendChild(opt);
+      return;
+    }
+    for (const p of ports) {
+      const opt = document.createElement('option');
+      opt.value = p; opt.textContent = p;
+      sel.appendChild(opt);
+    }
+    if (ports.includes(prev)) sel.value = prev;
+  }
+
+  async function refreshPorts() {
+    if (!useBridge) return;
+    try {
+      const r = await fetch('/api/ports');
+      const data = await r.json();
+      populatePorts(data.ports || []);
+    } catch (e) { addLog('刷新串口失败: ' + e.message, 'err'); }
+  }
+
+  // ---- Connect / Disconnect ----
+  function setConnUI(mode, label) {
+    const pill = $('connPill');
+    pill.className = 'pill ' + mode;
+    $('connText').textContent = label;
+  }
+
+  async function toggleConnect() {
+    if (connected) { await disconnectAll(); return; }
+    const baud = parseInt($('baudSelect').value, 10);
+
+    if (useBridge) {
+      const port = $('portSelect').value;
+      if (!port) { addLog('未检测到可用串口，请先插入设备或使用「仿真演示」', 'err'); return; }
+      try {
+        const res = await fetch('/api/connect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ port, baud }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || '连接失败');
+        sseSource = new EventSource('/api/stream');
+        sseSource.onmessage = ev => {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'frame') handleFrame(msg);
+          else if (msg.type === 'log') addLog(msg.text);
+          else if (msg.type === 'err') { addLog('串口异常: ' + msg.text, 'err'); disconnectAll(); }
+          else if (msg.type === 'bad_cs') badChecksums = msg.count;
+        };
+        connected = true;
+        $('btnConnect').textContent = '断开串口';
+        $('btnConnect').className = 'danger';
+        $('btnDemo').disabled = true;
+        setConnUI('ok', `${port} @ ${baud}`);
+        addLog(`已打开 ${port} @ ${baud} 8N1`, 'ok');
+      } catch (e) { addLog('打开串口失败: ' + e.message, 'err'); }
+      return;
+    }
+
+    // Web Serial fallback
+    if (!('serial' in navigator)) {
+      addLog('当前浏览器不支持 Web Serial，请使用 Chrome/Edge 或运行 python tools/vqf_monitor.py', 'err');
+      return;
+    }
+    try {
+      serialPort = await navigator.serial.requestPort();
+      await serialPort.open({ baudRate: baud });
+      connected = true;
+      $('btnConnect').textContent = '断开串口';
+      $('btnConnect').className = 'danger';
+      $('btnDemo').disabled = true;
+      setConnUI('ok', `WebSerial @ ${baud}`);
+      addLog(`Web Serial 已连接 @ ${baud}`, 'ok');
+      serialReader = serialPort.readable.getReader();
+      (async () => {
+        try {
+          while (connected) {
+            const { value, done } = await serialReader.read();
+            if (done) break;
+            if (value) feedBytes(value);
+          }
+        } catch (e) { if (connected) addLog('串口读取中断: ' + e.message, 'err'); }
+        finally { if (connected) disconnectAll(); }
+      })();
+    } catch (e) { addLog('Web Serial 连接取消或失败: ' + e.message, 'err'); }
+  }
+
+  async function disconnectAll() {
+    connected = false;
+    if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+    if (sseSource) { sseSource.close(); sseSource = null; }
+    if (useBridge) { fetch('/api/disconnect', { method: 'POST' }).catch(() => {}); }
+    if (serialReader) { try { await serialReader.cancel(); } catch (_) {} serialReader = null; }
+    if (serialPort) { try { await serialPort.close(); } catch (_) {} serialPort = null; }
+    $('btnConnect').textContent = '连接串口';
+    $('btnConnect').className = 'primary';
+    $('btnConnect').disabled = false;
+    $('btnDemo').textContent = '仿真演示';
+    $('btnDemo').className = '';
+    $('btnDemo').disabled = false;
+    setConnUI('', '未连接');
+  }
+
+  function toggleDemo() {
+    if (demoTimer) { disconnectAll(); return; }
+    const t0 = performance.now();
+    connected = true;
+    $('btnDemo').textContent = '停止演示';
+    $('btnDemo').className = 'amber';
+    $('btnConnect').disabled = true;
+    setConnUI('warn', '仿真演示 100Hz');
+    addLog('启动 100 Hz 仿真流（模拟 Pure H7 VQF 双路输出）', 'ok');
+    demoTimer = setInterval(() => {
+      const t = (performance.now() - t0) / 1000;
+      const roll = 24 * Math.sin(0.85 * t) + 0.04 * (Math.random() - 0.5);
+      const pitch = 15 * Math.cos(0.60 * t) + 0.04 * (Math.random() - 0.5);
+      const total = 38 * t + 0.03 * (Math.random() - 0.5);
+      const lsmNoise = 0.015 * (Math.random() - 0.5);
+      const drift = 0.12 * Math.sin(0.4 * t);
+      const lr = roll + drift * 0.5 + lsmNoise, lp = pitch - drift * 0.3 + lsmNoise, lt = total + drift;
+      const fr = 0.2 * roll + 0.8 * lr, fp = 0.2 * pitch + 0.8 * lp, ft = 0.2 * total + 0.8 * lt;
+      handleFrame({ ch: 0, roll: fr, pitch: fp, yaw: wrap180(ft), total: ft, status: 0x09 });
+      handleFrame({ ch: 1, roll, pitch, yaw: wrap180(total), total, status: 1 });
+      handleFrame({ ch: 2, roll: lr, pitch: lp, yaw: wrap180(lt), total: lt, status: 1 });
+    }, 10);
+  }
+
+  function toggleRecord() {
+    if (!recording) {
+      csvRows = ['time_s,ch,roll_deg,pitch_deg,yaw_deg,yaw_total_deg,status'];
+      recT0 = performance.now();
+      recording = true;
+      $('btnRec').textContent = '■ 停止并导出 CSV';
+      $('btnRec').className = 'danger';
+      addLog('开始录制姿态数据...', 'ok');
+    } else {
+      recording = false;
+      $('btnRec').textContent = '● 录制 CSV';
+      $('btnRec').className = '';
+      const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `groy_vqf_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      addLog(`已导出 CSV (${csvRows.length - 1} 行)`, 'ok');
+    }
+  }
+
+  // ---- Series Config & Legend ----
+  function getSeries() {
+    const m = $('plotMode').value;
+    if (m === 'rpy_fused') return [
+      { id: 'fr', name: 'FUSED Roll', data: hist.fr, color: '#fb7185' },
+      { id: 'fp', name: 'FUSED Pitch', data: hist.fp, color: '#34d399' },
+      { id: 'fy', name: 'FUSED Yaw', data: hist.fy, color: '#38bdf8' },
+    ];
+    if (m === 'rpy_bmi') return [
+      { id: 'br', name: 'BMI Roll', data: hist.br, color: '#fb7185' },
+      { id: 'bp', name: 'BMI Pitch', data: hist.bp, color: '#34d399' },
+      { id: 'by', name: 'BMI Yaw', data: hist.by, color: '#38bdf8' },
+    ];
+    if (m === 'rpy_lsm') return [
+      { id: 'lr', name: 'LSM Roll', data: hist.lr, color: '#fb7185' },
+      { id: 'lp', name: 'LSM Pitch', data: hist.lp, color: '#34d399' },
+      { id: 'ly', name: 'LSM Yaw', data: hist.ly, color: '#fbbf24' },
+    ];
+    if (m === 'cmp_yaw') return [
+      { id: 'fy', name: 'FUSED Yaw', data: hist.fy, color: '#38bdf8' },
+      { id: 'by', name: 'BMI Yaw', data: hist.by, color: '#34d399' },
+      { id: 'ly', name: 'LSM Yaw', data: hist.ly, color: '#fbbf24' },
+    ];
+    return [
+      { id: 'ft', name: 'FUSED Total', data: hist.ft, color: '#38bdf8' },
+      { id: 'bt', name: 'BMI Total', data: hist.bt, color: '#34d399' },
+      { id: 'lt', name: 'LSM Total', data: hist.lt, color: '#fbbf24' },
+    ];
+  }
+
+  function rebuildLegend() {
+    const bar = $('legendBar');
+    bar.innerHTML = '';
+    for (const s of getSeries()) {
+      const el = document.createElement('div');
+      el.className = 'leg-pill' + (hiddenSeries.has(s.id) ? ' off' : '');
+      el.dataset.sid = s.id;
+      el.innerHTML = `<span class="leg-swatch" style="background:${s.color}"></span><span>${s.name}</span><b id="lv-${s.id}" style="color:${s.color}">—</b>`;
+      el.onclick = () => {
+        if (hiddenSeries.has(s.id)) hiddenSeries.delete(s.id);
+        else hiddenSeries.add(s.id);
+        el.classList.toggle('off', hiddenSeries.has(s.id));
+      };
+      bar.appendChild(el);
+    }
+  }
+
+  // ---- HiDPI Canvas Helper ----
+  function prepCanvas(cv) {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = cv.getBoundingClientRect();
+    const w = Math.max(10, Math.floor(rect.width));
+    const h = Math.max(10, Math.floor(rect.height));
+    if (cv.width !== Math.floor(w * dpr) || cv.height !== Math.floor(h * dpr)) {
+      cv.width = Math.floor(w * dpr);
+      cv.height = Math.floor(h * dpr);
+    }
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h };
+  }
+
+  // ---- Draw 3D Lit PCB Model (Betaflight style) ----
+  function draw3D() {
+    const { ctx, w, h } = prepCanvas($('cv3d'));
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle radial spotlight
+    const grd = ctx.createRadialGradient(w * 0.5, h * 0.45, 10, w * 0.5, h * 0.5, Math.max(w, h) * 0.65);
+    grd.addColorStop(0, '#0f1826');
+    grd.addColorStop(1, '#05080d');
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, w, h);
+
+    const chKey = $('vizChannel').value;
+    const src = state[chKey] || state.fused;
+    const r = src.r * Math.PI / 180, p = src.p * Math.PI / 180, y = src.y * Math.PI / 180;
+    const cr = Math.cos(r), sr = Math.sin(r);
+    const cp = Math.cos(p), sp = Math.sin(p);
+    const cy = Math.cos(y), sy = Math.sin(y);
+
+    // Body -> World ZYX matrix
+    const R = [
+      [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+      [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+      [-sp,     cp * sr,                cp * cr],
+    ];
+
+    const cY = Math.cos(camYaw), sY = Math.sin(camYaw);
+    const cP = Math.cos(camPitch), sP = Math.sin(camPitch);
+    const scale = Math.min(w, h) * 0.44;
+    const cx = w * 0.5, cyS = h * 0.53;
+
+    function projWorld(x, y0, z) {
+      // Orbit camera transform
+      const rx = cY * x - sY * y0;
+      const ry = sY * x + cY * y0;
+      const vz = cP * ry + sP * z;
+      const vy = -sP * ry + cP * z;
+      const depth = vz + 5.2;
+      const k = scale * 3.8 / Math.max(depth, 0.8);
+      return [cx + rx * k, cyS - vy * k, depth];
+    }
+
+    function toWorld(pt) {
+      return [
+        R[0][0] * pt[0] + R[0][1] * pt[1] + R[0][2] * pt[2],
+        R[1][0] * pt[0] + R[1][1] * pt[1] + R[1][2] * pt[2],
+        R[2][0] * pt[0] + R[2][1] * pt[1] + R[2][2] * pt[2],
+      ];
+    }
+    const projBody = pt => projWorld(...toWorld(pt));
+
+    // Floor perspective grid
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+    ctx.lineWidth = 1;
+    const gz = -1.05;
+    for (let g = -2; g <= 2; g += 0.5) {
+      const a = projWorld(-2, g, gz), b = projWorld(2, g, gz);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      const c0 = projWorld(g, -2, gz), d0 = projWorld(g, 2, gz);
+      ctx.beginPath(); ctx.moveTo(c0[0], c0[1]); ctx.lineTo(d0[0], d0[1]); ctx.stroke();
+    }
+
+    // PCB Prism
+    const lx = 1.22, ly = 0.82, lz = 0.10;
+    const V = [
+      [-lx,-ly,-lz],[lx,-ly,-lz],[lx,ly,-lz],[-lx,ly,-lz],
+      [-lx,-ly, lz],[lx,-ly, lz],[lx,ly, lz],[-lx,ly, lz],
+    ];
+    const P = V.map(projBody);
+    const light = [0.35, -0.45, 0.82];
+    const faces = [
+      { idx: [4,5,6,7], n: [0,0,1],  base: [16, 62, 102], edge: '#38bdf8' },  // top PCB
+      { idx: [0,3,2,1], n: [0,0,-1], base: [12, 34, 58],  edge: '#1e3a5f' },  // bottom
+      { idx: [1,2,6,5], n: [1,0,0],  base: [22, 130, 96], edge: '#34d399' },  // +X nose
+      { idx: [0,4,7,3], n: [-1,0,0], base: [30, 41, 59],  edge: '#475569' },  // -X tail
+      { idx: [2,3,7,6], n: [0,1,0],  base: [18, 48, 76],  edge: '#2d5a85' },
+      { idx: [0,1,5,4], n: [0,-1,0], base: [18, 48, 76],  edge: '#2d5a85' },
+    ];
+    faces.sort((a, b) => {
+      const da = a.idx.reduce((s, i) => s + P[i][2], 0);
+      const db = b.idx.reduce((s, i) => s + P[i][2], 0);
+      return db - da;
+    });
+
+    for (const f of faces) {
+      const wn = toWorld(f.n);
+      const diff = Math.max(0.32, Math.min(1.25, 0.55 + 0.65 * (wn[0]*light[0] + wn[1]*light[1] + wn[2]*light[2])));
+      ctx.beginPath();
+      f.idx.forEach((vi, k) => k ? ctx.lineTo(P[vi][0], P[vi][1]) : ctx.moveTo(P[vi][0], P[vi][1]));
+      ctx.closePath();
+      ctx.fillStyle = `rgb(${Math.round(f.base[0]*diff)},${Math.round(f.base[1]*diff)},${Math.round(f.base[2]*diff)})`;
+      ctx.fill();
+      ctx.strokeStyle = f.edge;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    }
+
+    // Top details (MCU + Nose Arrow + USB-C + LED) if top visible
+    if (toWorld([0,0,1])[2] > -0.15) {
+      // MCU package
+      const cs = 0.28;
+      const chip = [[-cs,-cs,lz+0.01],[cs,-cs,lz+0.01],[cs,cs,lz+0.01],[-cs,cs,lz+0.01]].map(projBody);
+      ctx.beginPath();
+      chip.forEach((pt, k) => k ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1]));
+      ctx.closePath();
+      ctx.fillStyle = '#0a0f18'; ctx.fill();
+      ctx.strokeStyle = '#64748b'; ctx.lineWidth = 1; ctx.stroke();
+
+      // USB-C port at -X
+      const usb = [[-lx,-0.22,lz+0.01],[-lx+0.26,-0.22,lz+0.01],[-lx+0.26,0.22,lz+0.01],[-lx,0.22,lz+0.01]].map(projBody);
+      ctx.beginPath();
+      usb.forEach((pt, k) => k ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1]));
+      ctx.closePath();
+      ctx.fillStyle = '#94a3b8'; ctx.fill();
+
+      // Nose direction arrow at +X
+      const ar = [[0.46,-0.22,lz+0.01],[0.98,0,lz+0.01],[0.46,0.22,lz+0.01]].map(projBody);
+      ctx.beginPath();
+      ctx.moveTo(ar[0][0], ar[0][1]); ctx.lineTo(ar[1][0], ar[1][1]); ctx.lineTo(ar[2][0], ar[2][1]);
+      ctx.closePath();
+      ctx.fillStyle = '#34d399'; ctx.fill();
+
+      // Glowing status LED
+      const led = projBody([-0.55, 0.48, lz + 0.02]);
+      ctx.beginPath(); ctx.arc(led[0], led[1], 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = (src.s & 1) ? '#34d399' : '#fbbf24';
+      ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 10; ctx.fill(); ctx.shadowBlur = 0;
+    }
+
+    // X/Y/Z axes
+    const o = projBody([0, 0, 0]);
+    for (const [vec, col, lbl] of [
+      [[1.65, 0, 0], '#fb7185', 'X'],
+      [[0, 1.32, 0], '#34d399', 'Y'],
+      [[0, 0, 1.15], '#38bdf8', 'Z'],
+    ]) {
+      const tip = projBody(vec);
+      ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(tip[0], tip[1]);
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = col; ctx.font = 'bold 11px Consolas, monospace';
+      ctx.fillText(lbl, tip[0] + 6, tip[1] + 4);
+    }
+  }
+
+  // ---- Draw Garmin G1000 / QGC Style PFD (Horizon + Heading Tape) ----
+  function drawPFD() {
+    const { ctx, w, h } = prepCanvas($('cvPfd'));
+    ctx.clearRect(0, 0, w, h);
+
+    const chKey = $('vizChannel').value;
+    const src = state[chKey] || state.fused;
+    const roll = src.r, pitch = src.p, yaw = src.y;
+
+    const tapeH = 30;
+    const hy0 = tapeH + 4;
+    const hh = h - hy0 - 6;
+    const cx = w * 0.5, cy = hy0 + hh * 0.52;
+
+    // 1) Artificial Horizon (clipped)
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(8, hy0, w - 16, hh, 8);
+    ctx.clip();
+
+    ctx.translate(cx, cy);
+    ctx.rotate(-roll * Math.PI / 180);
+    const pxPerDeg = hh / 78;
+    const pyOff = clamp(pitch, -60, 60) * pxPerDeg;
+    const big = Math.max(w, h) * 1.5;
+
+    // Sky gradient
+    const sky = ctx.createLinearGradient(0, -big + pyOff, 0, pyOff);
+    sky.addColorStop(0, '#072447');
+    sky.addColorStop(1, '#15548c');
+    ctx.fillStyle = sky;
+    ctx.fillRect(-big, -big + pyOff, big * 2, big);
+
+    // Ground gradient
+    const gnd = ctx.createLinearGradient(0, pyOff, 0, big + pyOff);
+    gnd.addColorStop(0, '#5a3b22');
+    gnd.addColorStop(1, '#26170c');
+    ctx.fillStyle = gnd;
+    ctx.fillRect(-big, pyOff, big * 2, big);
+
+    // Horizon line
+    ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(-big, pyOff); ctx.lineTo(big, pyOff); ctx.stroke();
+
+    // Pitch ladder
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+    ctx.font = '10px Consolas, monospace';
+    ctx.lineWidth = 1.2;
+    for (let deg = -40; deg <= 40; deg += 10) {
+      if (deg === 0) continue;
+      const y = pyOff - deg * pxPerDeg;
+      const half = deg % 20 === 0 ? 34 : 20;
+      ctx.beginPath();
+      ctx.moveTo(-half, y); ctx.lineTo(-10, y);
+      ctx.moveTo(10, y); ctx.lineTo(half, y);
+      ctx.stroke();
+      ctx.textAlign = 'right'; ctx.fillText(String(deg), -half - 5, y + 3);
+      ctx.textAlign = 'left';  ctx.fillText(String(deg), half + 5, y + 3);
+    }
+    ctx.restore();
+
+    // Fixed aircraft reticle + bank arc
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - 34, cy); ctx.lineTo(cx - 12, cy); ctx.lineTo(cx - 12, cy + 7);
+    ctx.moveTo(cx + 34, cy); ctx.lineTo(cx + 12, cy); ctx.lineTo(cx + 12, cy + 7);
+    ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath(); ctx.arc(cx, cy, 2.8, 0, Math.PI * 2); ctx.fill();
+
+    // Bank angle readout
+    ctx.fillStyle = 'rgba(8,11,16,0.75)';
+    ctx.fillRect(14, hy0 + hh - 24, 148, 18);
+    ctx.fillStyle = '#e2e8f0'; ctx.font = '10.5px Consolas, monospace'; ctx.textAlign = 'left';
+    ctx.fillText(`R ${fmt(roll,1)}  P ${fmt(pitch,1)}`, 20, hy0 + hh - 11);
+
+    // 2) Top Sliding Compass Heading Tape
+    ctx.fillStyle = '#0b1019';
+    ctx.fillRect(8, 4, w - 16, tapeH - 2);
+    ctx.strokeStyle = 'rgba(148,163,184,0.2)'; ctx.lineWidth = 1;
+    ctx.strokeRect(8, 4, w - 16, tapeH - 2);
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(8, 4, w - 16, tapeH - 2); ctx.clip();
+    const pxPerYaw = (w - 16) / 120;
+    const hdg = ((yaw % 360) + 360) % 360;
+    const startDeg = Math.floor((hdg - 70) / 10) * 10;
+    ctx.font = '10px Consolas, monospace'; ctx.textAlign = 'center';
+    for (let d = startDeg; d <= hdg + 70; d += 5) {
+      const x = cx + (d - hdg) * pxPerYaw;
+      const major = d % 15 === 0;
+      ctx.strokeStyle = major ? '#94a3b8' : '#334155';
+      ctx.beginPath(); ctx.moveTo(x, tapeH + 2); ctx.lineTo(x, tapeH - (major ? 9 : 5)); ctx.stroke();
+      if (d % 30 === 0) {
+        const nd = ((d % 360) + 360) % 360;
+        const lbl = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' }[nd] || String(nd);
+        ctx.fillStyle = nd === 0 ? '#38bdf8' : '#cbd5e1';
+        ctx.fillText(lbl, x, 16);
+      }
+    }
+    ctx.restore();
+
+    // Center heading pointer box
+    ctx.fillStyle = '#111827'; ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.roundRect(cx - 28, 6, 56, 18, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#38bdf8'; ctx.font = 'bold 11px Consolas, monospace'; ctx.textAlign = 'center';
+    ctx.fillText(fmt(yaw, 1), cx, 19);
+  }
+
+  // ---- Draw VOFA+ Style Oscilloscope ----
+  function drawChart() {
+    const { ctx, w, h } = prepCanvas($('cvChart'));
+    ctx.clearRect(0, 0, w, h);
+
+    const padL = 52, padR = 16, padT = 16, padB = 24;
+    const pw = w - padL - padR, ph = h - padT - padB;
+    const series = getSeries().filter(s => !hiddenSeries.has(s.id));
+
+    const scaleMode = $('plotScale').value;
+    let ymin = -180, ymax = 180;
+    if ($('plotMode').value === 'cmp_total' || scaleMode === 'auto') {
+      let lo = Infinity, hi = -Infinity;
+      for (const s of series) for (const v of s.data) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (!isFinite(lo)) { lo = -10; hi = 10; }
+      const span = Math.max(4, hi - lo);
+      ymin = lo - span * 0.14; ymax = hi + span * 0.14;
+    } else {
+      const m = parseFloat(scaleMode);
+      ymin = -m; ymax = m;
+    }
+
+    // Grid
+    ctx.font = '10px Consolas, monospace';
+    ctx.textAlign = 'right';
+    for (let i = 0; i <= 4; i++) {
+      const val = ymax - (ymax - ymin) * i / 4;
+      const y = padT + ph * i / 4;
+      ctx.strokeStyle = 'rgba(148,163,184,0.09)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pw, y); ctx.stroke();
+      ctx.fillStyle = '#7c8aa3';
+      ctx.fillText(val.toFixed(Math.abs(ymax - ymin) < 25 ? 1 : 0) + '°', padL - 7, y + 3);
+    }
+    if (ymin < 0 && ymax > 0) {
+      const zy = padT + (ymax / (ymax - ymin)) * ph;
+      ctx.strokeStyle = 'rgba(148,163,184,0.24)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, zy); ctx.lineTo(padL + pw, zy); ctx.stroke();
+    }
+    for (let i = 1; i < 6; i++) {
+      const x = padL + pw * i / 6;
+      ctx.strokeStyle = 'rgba(148,163,184,0.05)';
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+    }
+
+    const invSpan = ph / (ymax - ymin);
+    for (const s of series) {
+      const n = s.data.length;
+      if (n < 2) continue;
+      const dx = pw / (MAX_HIST - 1);
+      const xStart = padL + (MAX_HIST - n) * dx;
+
+      // Subtle translucent area fill if <= 2 series
+      if (series.length <= 2) {
+        const g = ctx.createLinearGradient(0, padT, 0, padT + ph);
+        g.addColorStop(0, s.color + '26');
+        g.addColorStop(1, s.color + '00');
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+          const x = xStart + i * dx;
+          const y = clamp(padT + (ymax - s.data[i]) * invSpan, padT, padT + ph);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.lineTo(xStart + (n - 1) * dx, padT + ph);
+        ctx.lineTo(xStart, padT + ph);
+        ctx.closePath();
+        ctx.fillStyle = g;
+        ctx.fill();
+      }
+
+      // Main crisp trace
+      ctx.beginPath();
+      let lx = 0, ly = 0;
+      for (let i = 0; i < n; i++) {
+        lx = xStart + i * dx;
+        ly = clamp(padT + (ymax - s.data[i]) * invSpan, padT, padT + ph);
+        if (i === 0) ctx.moveTo(lx, ly); else ctx.lineTo(lx, ly);
+      }
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 1.9;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // Live end dot
+      ctx.beginPath(); ctx.arc(lx, ly, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = s.color;
+      ctx.shadowColor = s.color; ctx.shadowBlur = 8; ctx.fill(); ctx.shadowBlur = 0;
+    }
+
+    // Hover crosshair
+    if (hoverX !== null && hoverX >= padL && hoverX <= padL + pw) {
+      ctx.strokeStyle = 'rgba(56,189,248,0.45)'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(hoverX, padT); ctx.lineTo(hoverX, padT + ph); ctx.stroke();
+      ctx.setLineDash([]);
+      const idxFromRight = Math.round((padL + pw - hoverX) / pw * (MAX_HIST - 1));
+      const parts = [];
+      for (const s of series) {
+        const i = s.data.length - 1 - idxFromRight;
+        if (i >= 0 && i < s.data.length) parts.push(`${s.name}: ${fmt(s.data[i], 2)}`);
+      }
+      if (parts.length) {
+        ctx.fillStyle = '#38bdf8'; ctx.font = '10.5px Consolas, monospace'; ctx.textAlign = 'right';
+        ctx.fillText(parts.join('   '), padL + pw, h - 6);
+      }
+    }
+  }
+
+  // ---- Stats & DOM Updates ----
+  function calcStats(arr) {
+    if (arr.length < 10) return { rms: 0, p2p: 0 };
+    const slice = arr.slice(-150);
+    let mean = 0, lo = Infinity, hi = -Infinity;
+    for (const v of slice) { mean += v; if (v < lo) lo = v; if (v > hi) hi = v; }
+    mean /= slice.length;
+    let sq = 0;
+    for (const v of slice) sq += (v - mean) * (v - mean);
+    return { rms: Math.sqrt(sq / slice.length), p2p: hi - lo };
+  }
+
+  function updateDOM() {
+    const now = performance.now();
+    if (now - lastFpsTime >= 500) {
+      currentHz = frameCounter / ((now - lastFpsTime) / 1000) / 3;
+      frameCounter = 0;
+      lastFpsTime = now;
+      $('fpsText').textContent = `${currentHz.toFixed(0)} Hz · ERR ${badChecksums}`;
+    }
+
+    const f = state.fused, b = state.bmi, l = state.lsm;
+    if (f.seen) {
+      $('f-r').textContent = fmt(f.r); $('f-p').textContent = fmt(f.p);
+      $('f-y').textContent = fmt(f.y); $('f-t').textContent = fmt(f.t);
+      const pf = $('pillFused');
+      const srcs = (f.s >> 2) & 0x03;
+      const divg = (f.s & 0x10) !== 0;
+      if (f.s & 2) { pf.className = 'pill err'; pf.innerHTML = '<span class="dot"></span>REJECTED'; }
+      else if (divg) { pf.className = 'pill warn'; pf.innerHTML = `<span class="dot"></span>发散切单路 (${srcs}源)`; }
+      else if (f.s & 1) { pf.className = 'pill ok'; pf.innerHTML = `<span class="dot"></span>READY · ${srcs}源融合`; }
+      else { pf.className = 'pill warn'; pf.innerHTML = `<span class="dot"></span>暖机/零位 (${srcs}源)`; }
+      $('st-fused-src').textContent = divg ? `发散保护 (${srcs}源)` : `${srcs} 源融合`;
+    }
+    if (b.seen) {
+      $('b-r').textContent = fmt(b.r); $('b-p').textContent = fmt(b.p);
+      $('b-y').textContent = fmt(b.y); $('b-t').textContent = fmt(b.t);
+      const pb = $('pillBmi');
+      if (b.s & 2) { pb.className = 'pill err'; pb.innerHTML = '<span class="dot"></span>REJECTED'; }
+      else if (b.s & 1) { pb.className = 'pill ok'; pb.innerHTML = '<span class="dot"></span>READY'; }
+      else { pb.className = 'pill warn'; pb.innerHTML = '<span class="dot"></span>暖机/零位中'; }
+    }
+    if (l.seen) {
+      $('l-r').textContent = fmt(l.r); $('l-p').textContent = fmt(l.p);
+      $('l-y').textContent = fmt(l.y); $('l-t').textContent = fmt(l.t);
+      const pl = $('pillLsm');
+      if (l.s & 2) { pl.className = 'pill err'; pl.innerHTML = '<span class="dot"></span>REJECTED'; }
+      else if (l.s & 1) { pl.className = 'pill ok'; pl.innerHTML = '<span class="dot"></span>READY'; }
+      else { pl.className = 'pill warn'; pl.innerHTML = '<span class="dot"></span>暖机/零位中'; }
+    }
+    if (b.seen && l.seen) {
+      $('st-abs-diff').textContent = Math.abs(b.t - l.t).toFixed(3) + '°';
+    }
+
+    // Legend live values
+    for (const s of getSeries()) {
+      const el = $('lv-' + s.id);
+      if (el && s.data.length) el.textContent = fmt(s.data[s.data.length - 1], 1);
+    }
+
+    // Noise stats
+    const sf = calcStats(hist.ft), sb = calcStats(hist.bt), sl = calcStats(hist.lt);
+    if (hist.ft.length >= 10) {
+      $('st-fused-rms').textContent = sf.rms.toFixed(4) + '°';
+    }
+    if (hist.bt.length >= 10 && hist.lt.length >= 10) {
+      $('st-bl-rms').textContent = `${sb.rms.toFixed(4)}° / ${sl.rms.toFixed(4)}°`;
+    }
+  }
+
+  function renderLoop() {
+    updateDOM();
+    draw3D();
+    drawPFD();
+    drawChart();
+    requestAnimationFrame(renderLoop);
+  }
+
+  // ---- Events ----
+  $('btnConnect').onclick = toggleConnect;
+  $('btnDemo').onclick = toggleDemo;
+  $('btnRec').onclick = toggleRecord;
+  $('btnRefresh').onclick = refreshPorts;
+  $('plotMode').onchange = rebuildLegend;
+  $('btnPause').onclick = () => {
+    paused = !paused;
+    $('btnPause').textContent = paused ? '继续' : '暂停';
+    $('btnPause').className = paused ? 'sm amber' : 'sm';
+  };
+  $('btnClear').onclick = () => { Object.keys(hist).forEach(k => hist[k].length = 0); };
+  $('btnClearLog').onclick = () => { $('logBox').innerHTML = ''; };
+
+  $('btnMtStart').onclick = () => {
+    mtStart = { f: state.fused.t, b: state.bmi.t, l: state.lsm.t };
+    $('mtOut').innerHTML = `起点已锁定：<b>FUSED=${fmt(mtStart.f, 3)}</b> &nbsp;|&nbsp; <b>BMI=${fmt(mtStart.b, 3)}</b> &nbsp;|&nbsp; <b>LSM=${fmt(mtStart.l, 3)}</b><br>请旋转目标角度后点击「计算误差」。`;
+  };
+  $('btnMtCalc').onclick = () => {
+    if (!mtStart) { $('mtOut').textContent = '请先点击「标记起点」。'; return; }
+    const target = parseFloat($('mtTarget').value) || 360;
+    const df = state.fused.t - mtStart.f, db = state.bmi.t - mtStart.b, dl = state.lsm.t - mtStart.l;
+    const tb = Math.abs(db) > 1 ? (target / db).toFixed(5) : '1.00000';
+    const tl = Math.abs(dl) > 1 ? (target / dl).toFixed(5) : '1.00000';
+    $('mtOut').innerHTML =
+      `<span style="color:var(--cyan)">FUSED</span>: Δ=<b>${fmt(df,3)}</b> &nbsp;误差=<b>${fmt(df-target,3)}</b><br>` +
+      `<span style="color:var(--emerald)">BMI</span>: Δ=<b>${fmt(db,3)}</b> &nbsp;误差=<b>${fmt(db-target,3)}</b> &nbsp;建议 <b>BMI_GYRO_TRIM_Z = ${tb}</b><br>` +
+      `<span style="color:var(--amber)">LSM</span>: Δ=<b>${fmt(dl,3)}</b> &nbsp;误差=<b>${fmt(dl-target,3)}</b> &nbsp;建议 <b>LSM_GYRO_TRIM_Z = ${tl}</b>`;
+  };
+
+  // 3D orbit drag
+  const cv3d = $('cv3d');
+  cv3d.addEventListener('mousedown', e => { dragging = true; dragX = e.clientX; dragY = e.clientY; });
+  window.addEventListener('mouseup', () => { dragging = false; });
+  window.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    camYaw += (e.clientX - dragX) * 0.01;
+    camPitch = clamp(camPitch + (e.clientY - dragY) * 0.01, -1.2, 1.3);
+    dragX = e.clientX; dragY = e.clientY;
+  });
+  cv3d.addEventListener('dblclick', () => { camYaw = -0.58; camPitch = 0.42; });
+
+  // Chart hover
+  const cvChart = $('cvChart');
+  cvChart.addEventListener('mousemove', e => { hoverX = e.clientX - cvChart.getBoundingClientRect().left; });
+  cvChart.addEventListener('mouseleave', () => { hoverX = null; });
+
+  rebuildLegend();
+  detectBridge();
+  addLog('GROY Studio 就绪：可直接连接串口或点击「仿真演示」。');
+  requestAnimationFrame(renderLoop);
+})();
+</script>
+</body>
+</html>

@@ -7,6 +7,7 @@
 /* 便签：最多记 3 位数字（0~100），再加一个字符串结尾符 */
 static char     input_buf[4];
 static uint8_t  input_len = 0;
+static uint8_t input_neg = 0;
 
 /* 最后一个数字字符到达的时刻，用于"停顿 50ms 就执行" */
 static uint32_t last_rx_ms = 0;
@@ -58,11 +59,11 @@ static void Uart_PutNum(uint16_t v)
 
 /* ============================ 转速下发 ============================ */
 
-static void ApplySpinSpeed(uint16_t rpm)
+static void ApplySpinSpeed(int16_t rpm)
 {
-    if (rpm > (uint16_t)CHASSIS_RPM_MAX)
+    if (rpm > (int16_t)CHASSIS_RPM_MAX)
     {
-        rpm = (uint16_t)CHASSIS_RPM_MAX;      /* 超过轮速上限就压回来 */
+        rpm = (int16_t)CHASSIS_RPM_MAX;      /* 超过轮速上限就压回来 */
     }
     Chassis_SpinDrive(0.0f, (float)rpm);      /* v=0 → 只自转，不前进 */
 }
@@ -72,22 +73,26 @@ static void ApplySpinSpeed(uint16_t rpm)
 /* 只在 input_len > 0 时动作；回车和"停顿超时"两条路都走这里 */
 static void Uart_Execute(void)
 {
-    uint16_t rpm;
+    int16_t rpm;
 
     if (input_len == 0)
-    {
+    { 
+        input_neg = 0;
         return;                               /* 便签是空的，什么也不做 */
     }
 
     input_buf[input_len] = '\0';              /* "50" 变成一个合法字符串 */
-    rpm = (uint16_t)atoi(input_buf);          /* "50" → 50 */
+    rpm = (int16_t)atoi(input_buf);          /* "50" → 50 */
+    if (input_neg) rpm = -rpm;
+    input_neg = 0;                            /* 擦掉负号标记，便签清空 */
     input_len = 0;                            /* 擦干净便签 */
 
     ApplySpinSpeed(rpm);
 
     /* 回显：告诉你板子确实收到了这个数，以及实际用了多少 */
     Uart_Puts("\r\nspin ");
-    Uart_PutNum(rpm > (uint16_t)CHASSIS_RPM_MAX ? (uint16_t)CHASSIS_RPM_MAX : rpm);
+    if (rpm < 0) { Uart_PutC('-'); Uart_PutNum((uint16_t)(-rpm)); }
+    else          { Uart_PutNum((uint16_t)rpm); }
     Uart_Puts(" rpm\r\n");
 }
 
@@ -95,7 +100,13 @@ static void Uart_Execute(void)
 
 static void HandleChar(uint8_t c)
 {
-    if (c >= '0' && c <= '9')
+    if (c == '-')
+    {  
+        input_neg = 1;
+        last_rx_ms = HAL_GetTick();   /* 否则等 50ms 会提前触发 */
+        Uart_PutC(c);
+    }
+    else if (c >= '0' && c <= '9')
     {
         /* 情况一：数字。先记在便签上，此时车还不动 */
         if (input_len < 3)
@@ -110,6 +121,7 @@ static void HandleChar(uint8_t c)
     {
         /* 情况二：按 s，立刻停车，便签清空 */
         input_len = 0;
+        input_neg = 0;
         ApplySpinSpeed(0);
         Uart_Puts("\r\nSTOP\r\n");
     }
