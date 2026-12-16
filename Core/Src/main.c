@@ -19,8 +19,9 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "tim.h"
+#include "usart.h"
 #include "gpio.h"
-     
+
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "Motor.h"
@@ -95,6 +96,8 @@ int main(void)
   MX_TIM4_Init();
   MX_TIM5_Init();
   MX_TIM8_Init();
+  MX_USART1_UART_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
   Delay_Init();   /* DWT 计数使能，必须在任何 delay_us/ms 之前 */
@@ -108,19 +111,29 @@ int main(void)
   
   //Chassis_Forward(0);
   
-  //Chassis_SpinDrive(0.0f, 65.0f);
+  //Chassis_SpinDrive(40.0f, 150.0f);
   
   //Chassis_MoveDistance(0.0f, 40.0f);
 
   //Chassis_SpinDrive(45.0f, 30.0f);   // 前进 45 轮速，同时自旋 30（6.8 s 一圈）
-  //Chassis_SpinDrive(0.0f,  30.0f);   // 纯直行（θ 恒 0，等价于原来 Forward）
+ // Chassis_SpinDrive(-30.0f,  0.0f);   // 纯直行（θ 恒 0，等价于原来 Forward）
   //Chassis_SpinDriveStop();           // 斜坡收尾
 
-  //Chassis_SetSpeed(0, -30, 0);
+  //Chassis_SetSpeed(0, 30, 0);
 
   //Chassis_SpinDrive(0, 30);
 
   //Chassis_SpinDrive(25.0f, 50.0f);
+
+  //Chassis_SpinDriveDistance(1.0f, 30.0f, 100.0f);   /* 前进 0.5 米，同时自旋 30（6.8 s 一圈） */
+  // Chassis_SpinDriveRoundTrip(1.0f, 30.0f, 100.0f);   /* 往返 1 米，同时自旋 100（6.8 s 一圈） */
+
+  /* 走到 1m 后不自动折返：保持原地自转等待，主循环里等 5 秒再触发回程
+     keep_spin = 1：到终点后只给自转（vx=vy=0），原地保持自转
+     keep_spin = 0：到终点后完全停车不动 */
+  //Chassis_SpinDriveDistanceWait(1.0f, 30.0f, 100.0f, 1);
+  uint32_t wait_tick    = 0;   /* 到达终点的时刻 */
+  uint8_t  wait_started = 0;   /* 是否已记录到达时刻 */
 
   /* ---- 闭环测试：确认四个轮子的编码器符号都和转向一致后，再取消注释 ----
    *   Chassis_Forward(50.0f);   轮子 50rpm 前进（电机轴 1500rpm）
@@ -131,7 +144,7 @@ int main(void)
   /* USER CODE END 2 */
 
   /* Infinite loop */
-  /* USER CODE BEGIN WHILE */
+  /* USER CODE BEGIN WHILE */  
   while (1)
   {
     /* USER CODE END WHILE */
@@ -140,7 +153,25 @@ int main(void)
     /* 四路速度闭环：读编码器 -> 算实际转速 -> PI 调节 -> 写 PWM
      * 内部按 10ms 节拍运行，与下面的 delay_ms(10) 对应 */
     Chassis_Update();
-    //Uart_Poll();   /* 串口数字停顿 50ms 后自动执行（不用发回车） */
+    Uart_Poll();   /* 串口数字停顿 50ms 后自动执行（不用发回车） */
+
+    /* 到达终点后原地自转等待 5 秒，再沿原路返回起点 */
+    if (Chassis_SpinDriveWaitReady())
+    {
+        if (!wait_started)
+        {
+            wait_started = 1;
+            wait_tick    = HAL_GetTick();   /* 第一次检测到已到终点，记时 */
+        }
+        if ((HAL_GetTick() - wait_tick) >= 5000)
+        {
+            Chassis_SpinDriveReturn();      /* 触发回程，sd_wait 自动清 0 */
+        }
+    }
+    else
+    {
+        wait_started = 0;                   /* 下一次任务可重新计时 */
+    }
 
   }
   /* USER CODE END 3 */

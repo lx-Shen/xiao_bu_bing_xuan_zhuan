@@ -11,7 +11,7 @@ extern "C" {
 #define CHASSIS_GEAR_RATIO   30.0f
 
 /* 单轮目标转速上限（电机轴 rpm），防止指令打错把车甩出去 */
-#define CHASSIS_RPM_MAX      100.0f
+#define CHASSIS_RPM_MAX      130.0f
 
 /* 原地旋转时四个轮子的转向分配：实测不对就改这里的 +1 / -1，
  * 原则是「左侧两轮同向、右侧两轮反向」 */
@@ -51,12 +51,24 @@ void Chassis_Spin(float wheel_rpm);
 
 void Chassis_SpinDrive(float v_rpm, float spin_rpm);
 void Chassis_SpinDriveStop(void);
+void Chassis_SpinDriveDistance(float meters, float v_rpm, float spin_rpm);
+void Chassis_SpinDriveRoundTrip(float meters, float v_rpm, float spin_rpm);
+void Chassis_SpinDriveDistanceWait(float meters, float v_rpm,
+                                   float spin_rpm, uint8_t keep_spin);
+uint8_t Chassis_SpinDriveWaitReady(void);
+void Chassis_SpinDriveReturn(void);
+uint8_t Chassis_SpinDriveDone(void);
+float Chassis_GetSpinTravel(void);
 extern volatile float g_spin_deg;
 extern volatile float g_spin_w;
+extern volatile float g_spin_travel;
 
 
 /* 停车（目标给 0，PID 会把速度拉回 0 并保持） */
 void Chassis_Stop(void);
+
+/* 取消所有任务（定距、边走边转、等待/往返）并把电机目标清零 */
+void Chassis_AbortAll(void);
 
 void Chassis_SetSpeed(float vx, float vy, float w);
 

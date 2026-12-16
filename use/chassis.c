@@ -32,16 +32,31 @@ static uint8_t  sd_on    = 0;
 static float    sd_v_tgt = 0, sd_s_tgt = 0;   /* 目标：前进 / 自旋，单位轮速 rpm */
 static float    sd_v_now = 0, sd_s_now = 0;   /* 斜坡后 */
 static float    sd_th    = 0;                 /* 世界系航向，弧度 */
+static float    sd_w_filt = 0;                /* 低通滤波后的自旋角速度，°/s（用于相位超前补偿） */
 static uint32_t sd_tick  = 0;
 static float    sd_yaw0  = 0;        /* 起跑瞬间的陀螺仪累计角，度 */
 static uint8_t  sd_need_yaw0 = 0;
 
+static uint8_t  sd_dist_en   = 0;      /* 1 = 本次任务带距离目标；默认 0，旧行为不变 */
+static uint8_t  sd_dist_done = 0;      /* 1 = 已到位停车 */
+static float    sd_dist_lim  = 0.0f;   /* 目标距离，米，恒正 */
+static float    sd_travel    = 0.0f;   /* 已走世界系里程，米，带符号 */
+volatile float  g_spin_travel = 0.0f;  /* Watch：已走直线里程 */
+
+static uint8_t  sd_rt_en     = 0;      /* 1 = 往返模式：第一段到位后自动折返 */
+static uint8_t  sd_rt_back   = 0;      /* 1 = 已在回程段 */
+static uint8_t  sd_wait_arm  = 0;      /* 1 = 到终点后等待触发，不自动折返 */
+static uint8_t  sd_wait      = 0;      /* 1 = 已到终点，正在等待 */
+static uint8_t  sd_wait_spin = 0;      /* 1 = 等待时原地自转；0 = 完全停车 */
+
 volatile float  g_spin_deg = 0;               /* Watch：当前航向 */
 volatile float  g_spin_w   = 0;               /* Watch：实测自旋 °/s */
 
-#define SPIN_THETA_K   1.84f   /* 实测标定：S=50 时四轮差稳定 50rpm，10 圈 39.14s→92.0°/s，K=92/50=1.84 */
-#define SPIN_RAMP      0.15f    /* 每 10ms 逼近 15%，约 0.2s 起转 */
-#define SPIN_GYRO_SIGN   (+1.0f)   /* 逆时针转为正时 +1，反了改 -1 */
+#define SPIN_THETA_K       1.84f   /* 实测标定：S=50 时四轮差稳定 50rpm，10 圈 39.14s→92.0°/s，K=92/50=1.84 */
+#define SPIN_RAMP          0.15f   /* 每 10ms 逼近 15%，约 0.2s 起转 */
+#define SPIN_GYRO_SIGN     (+1.0f) /* 逆时针转为正时 +1，反了改 -1 */
+#define SPIN_PHASE_LEAD_S  0.08f   /* 相位超前补偿时间(s)：抵消电机惯性与测速延迟导致的偏左/偏右 */
+#define SPIN_W_FILT_ALPHA  0.20f   /* 角速度低通系数，滤掉 10ms 整数毫秒计时的跳变 */
 
 
 
@@ -93,11 +108,14 @@ void Chassis_Update(void)
 
 /* ---------------- 定距行驶 ---------------- */
 // 轮子直径，单位：米
-#define WHEEL_DIA_M      0.1878f
+#define WHEEL_DIA_M      0.09779f
 // 轮子转一圈，编码器产生多少个脉冲（一圈脉冲数）
 #define PULSE_PER_REV    1320.0f
 // 每走1米需要多少编码器脉冲： 一圈脉冲 ÷ 轮子周长(πD)
 #define PULSE_PER_METER  (PULSE_PER_REV / (3.14159265f * WHEEL_DIA_M))  /* 2644 脉冲/米 */
+#define RPM_TO_MPS           (3.14159265f * WHEEL_DIA_M / 60.0f)  /* 轮 rpm → m/s，0.00983 */
+#define SPIN_DIST_SLOW_ZONE  0.20f    /* 最后 20cm 开始线性降速 */
+#define SPIN_DIST_MIN_RPM    10.0f    /* 降速下限，防掉进电机死区 */
 // 剩余距离小于这个值（0.15米），就进入减速区，线性降速
 #define DIST_SLOW_ZONE   0.03f
 // 减速最低转速，低于这个转速电机容易卡死、进入死区不走，所以限制下限
@@ -138,8 +156,10 @@ void Chassis_MoveDistance(float meters, float rpm)
     // 保存转速的绝对值，后面统一用方向符号控制正反走
     dist_rpm     = (rpm > 0.0f) ? rpm : -rpm;
 
-    sd_on = 0; sd_v_now = 0; 
-    sd_s_now = 0;
+    sd_on = 0; sd_v_now = 0; sd_s_now = 0;
+    sd_dist_en = 0;   /* 纯定距与边走边转定距互斥 */
+    sd_rt_en = 0; sd_rt_back = 0;
+    sd_wait_arm = 0; sd_wait = 0; sd_wait_spin = 0;
 
     // 标记定距任务开始运行
     dist_running = 1;
@@ -248,7 +268,11 @@ void Chassis_Stop(void)
 
 void Chassis_SpinDrive(float v_rpm, float spin_rpm)
 {
-    if (!sd_on) { sd_th = 0.0f; sd_v_now = 0.0f; sd_s_now = 0.0f;
+    sd_dist_en = 0; sd_dist_done = 0;   /* 普通起动不继承上一轮定距目标 */
+    sd_rt_en = 0; sd_rt_back = 0;       /* 普通起动退出往返模式 */
+    sd_wait_arm = 0; sd_wait = 0; sd_wait_spin = 0;
+
+    if (!sd_on) { sd_th = 0.0f; sd_w_filt = 0.0f; sd_v_now = 0.0f; sd_s_now = 0.0f;
               sd_need_yaw0 = 1; }   /* 基准等陀螺仪有数据再记 */
     sd_v_tgt = v_rpm;
     sd_s_tgt = spin_rpm;
@@ -258,19 +282,174 @@ void Chassis_SpinDrive(float v_rpm, float spin_rpm)
 
 void Chassis_SpinDriveStop(void)
 {
+    sd_dist_en = 0;     /* 手动停车同时取消定距任务 */
+    sd_rt_en = 0; sd_rt_back = 0;
+    sd_wait_arm = 0; sd_wait = 0; sd_wait_spin = 0;
+
     sd_v_tgt = 0.0f;
     sd_s_tgt = 0.0f;
+}
+
+/* 统一取消所有运动任务并停车：串口 STOP 或切换模式前调用 */
+void Chassis_AbortAll(void)
+{
+    /* 纯直线定距任务 */
+    dist_running = 0;
+    dist_target  = 0.0f;
+    dist_rpm     = 0.0f;
+    dist_start   = 0;
+
+    /* 边走边转：普通、定距、往返、等待 */
+    sd_on        = 0;
+    sd_dist_en   = 0;
+    sd_dist_done = 0;
+    sd_rt_en     = 0;
+    sd_rt_back   = 0;
+    sd_wait_arm  = 0;
+    sd_wait      = 0;
+    sd_wait_spin = 0;
+
+    sd_v_tgt     = 0.0f;
+    sd_s_tgt     = 0.0f;
+    sd_v_now     = 0.0f;
+    sd_s_now     = 0.0f;
+    sd_w_filt    = 0.0f;
+    sd_dist_lim  = 0.0f;
+    sd_travel    = 0.0f;
+    g_spin_travel = 0.0f;
+
+    Chassis_Stop();
+}
+
+/**
+ * @brief  边走边转并走固定距离（世界系直线）
+ * @param  meters：目标距离，米；取绝对值，方向由 v_rpm 正负决定
+ * @param  v_rpm：前进轮速（负值后退）
+ * @param  spin_rpm：自旋轮速差；0 等价于纯直行
+ * @note   meters==0 或 v_rpm==0 时退回不限距的 Chassis_SpinDrive()
+ */
+void Chassis_SpinDriveDistance(float meters, float v_rpm, float spin_rpm)
+{
+    if (meters == 0.0f || v_rpm == 0.0f)
+    {
+        /* 0 = 不限距，退回旧行为 */
+        Chassis_SpinDrive(v_rpm, spin_rpm);
+        return;
+    }
+    if (meters < 0.0f) meters = -meters;
+
+    Chassis_SpinDrive(v_rpm, spin_rpm);   /* 复用起步/斜坡/航向基准 */
+
+    sd_dist_lim   = meters;               /* 方向跟 v_rpm 符号走 */
+    sd_travel     = 0.0f;
+    g_spin_travel = 0.0f;
+    sd_dist_done  = 0;
+    sd_dist_en    = 1;
+    sd_wait_arm   = 0;
+    sd_wait       = 0;
+    sd_wait_spin  = 0;
+}
+
+/**
+ * @brief  边走边转往返：沿出发航向走 meters 米，再原路返回起点
+ * @param  meters：单程距离，米；取绝对值
+ * @param  v_rpm：去程前进轮速（负值则朝反方向出发，回程自动取反）
+ * @param  spin_rpm：自旋轮速差；去程回程同向同值，保持连续自转
+ * @note   两段共用同一航向基准 sd_yaw0，不重新记零；
+ *         Chassis_SpinDriveDone() 回到起点后才返回 1；
+ *         g_spin_travel 为相对起点的带符号位移，去程到 ±meters，回程回 0。
+ */
+void Chassis_SpinDriveRoundTrip(float meters, float v_rpm, float spin_rpm)
+{
+    if (meters == 0.0f || v_rpm == 0.0f)
+    {
+        Chassis_SpinDrive(v_rpm, spin_rpm);
+        return;
+    }
+
+    Chassis_SpinDriveDistance(meters, v_rpm, spin_rpm);
+    sd_rt_en   = 1;
+    sd_rt_back = 0;
+}
+
+/**
+ * @brief  边走边转走固定距离，到终点后等待外部触发再原路返回
+ * @param  meters：去程距离，米；取绝对值
+ * @param  v_rpm：去程前进轮速（负值则朝反方向出发，回程自动取反）
+ * @param  spin_rpm：自旋轮速差；0 等价于纯直行
+ * @param  keep_spin：1 = 等待时原地保持自转；0 = 等待时完全停车
+ * @note   共用出发时的 sd_yaw0 航向基准；到终点后 sd_wait=1，
+ *         主循环条件满足时调用 Chassis_SpinDriveReturn() 触发回程；
+ *         回到起点后 Chassis_SpinDriveDone() 才返回 1。
+ */
+void Chassis_SpinDriveDistanceWait(float meters, float v_rpm,
+                                   float spin_rpm, uint8_t keep_spin)
+{
+    if (meters == 0.0f || v_rpm == 0.0f)
+    {
+        Chassis_SpinDrive(v_rpm, spin_rpm);
+        return;
+    }
+
+    Chassis_SpinDriveDistance(meters, v_rpm, spin_rpm);
+
+    sd_rt_en     = 1;
+    sd_rt_back   = 0;
+    sd_wait_arm  = 1;                  /* 到点后不自动折返，进入等待 */
+    sd_wait_spin = keep_spin ? 1 : 0;
+    sd_wait      = 0;
+}
+
+uint8_t Chassis_SpinDriveWaitReady(void)
+{
+    return sd_wait;                   /* 1 = 已到终点，正在等待回程触发 */
+}
+
+void Chassis_SpinDriveReturn(void)
+{
+    if (!sd_wait) return;             /* 还没到终点，或已经触发过了 */
+
+    sd_wait     = 0;
+    sd_wait_arm = 0;
+    sd_rt_back  = 1;                  /* 切到回程 */
+    sd_dist_en  = 1;                  /* 恢复里程积分和剩余距离判断 */
+    sd_v_tgt    = -sd_v_tgt;          /* 前进方向反转 */
+    sd_v_now    = 0.0f;               /* 前进斜坡从 0 重新起步 */
+
+    if (!sd_wait_spin)
+    {
+        sd_s_now = 0.0f;              /* 停车等待：自转也从 0 重新斜坡 */
+    }
+    /* 自转等待：sd_s_now 保持当前值，自转不断档 */
+
+    sd_on   = 1;
+    sd_tick = HAL_GetTick();
+
+    /* 注意：这里不能调用 Chassis_SpinDrive/Chassis_SpinDriveDistance，
+       否则会重新记 sd_yaw0，回程方向就偏了 */
+}
+
+uint8_t Chassis_SpinDriveDone(void)
+{
+    return sd_dist_done;
+}
+
+float Chassis_GetSpinTravel(void)
+{
+    return sd_travel;
 }
 
 static void Chassis_SpinDriveUpdate(void)
 {      
     uint32_t now;
-    float dt, vx, vy;
+    float dt, vx, vy, vx_m, vy_m, v_wd, v_cmd, s_cmd, sd_th_cmd;
 
     if (!sd_on) return;                        /* 1. 没在跑，什么都不碰 */
 
     if (!Gyro_Ok())                            /* 2. 掉线只停自旋这条路 */
     {
+        sd_tick   = HAL_GetTick();             /* 恢复后 dt 不会跨掉线时段暴增 */
+        sd_w_filt = 0.0f;
         Chassis_SetSpeed(0.0f, 0.0f, 0.0f);
         return;
     }
@@ -289,17 +468,103 @@ static void Chassis_SpinDriveUpdate(void)
 
     if (dist_running) { sd_on = 0; sd_v_now = 0.0f; sd_s_now = 0.0f; return; }
 
+    /* 等待回程触发：仅在“自转等待”时会进入这里（停车等待时 sd_on=0） */
+    if (sd_wait)
+    {
+        sd_s_now += (sd_s_tgt - sd_s_now) * SPIN_RAMP;
+        Chassis_SetSpeed(0.0f, 0.0f, sd_s_now / WHEEL_R);
+        return;
+    }
+
     /* 斜坡：直接阶跃会让四轮同时侧滑，车先"搓"一下 */
     sd_v_now += (sd_v_tgt - sd_v_now) * SPIN_RAMP;
     sd_s_now += (sd_s_tgt - sd_s_now) * SPIN_RAMP;
 
     sd_th = g_spin_deg * 0.0174533f;           /* 航向已在 Chassis_Update 里算好 */
+    sd_w_filt += (g_spin_w * SPIN_GYRO_SIGN - sd_w_filt) * SPIN_W_FILT_ALPHA;
 
-    /* 世界系速度 -> 车体系 */
-    vx =  sd_v_now * cosf(sd_th);
-    vy = -sd_v_now * sinf(sd_th) * CHASSIS_VY_SIGN;
+    /* 用编码器实测轮速估计世界系前进速度，用于里程积分 */
+    vx_m = ( chM1.actual + chM2.actual + chM3.actual + chM4.actual) * 0.25f;
+    vy_m = (-chM1.actual + chM2.actual - chM3.actual + chM4.actual) * 0.25f;
+    v_wd = (vx_m * cosf(sd_th) - vy_m * sinf(sd_th) * CHASSIS_VY_SIGN) * RPM_TO_MPS;
 
-    Chassis_SetSpeed(vx, vy, sd_s_now / WHEEL_R);
+    v_cmd = sd_v_now;      /* 默认：完全等于现在的输出 */
+    s_cmd = sd_s_now;
+
+    if (sd_dist_en)
+    {
+        float dir    = (sd_v_tgt >= 0.0f) ? 1.0f : -1.0f;
+        float remain;
+
+        sd_travel += v_wd * dt;
+        g_spin_travel = sd_travel;
+
+        if (sd_rt_en && sd_rt_back)
+            remain = -sd_travel * dir;             /* 回程：到起点的剩余距离 */
+        else
+            remain = sd_dist_lim - sd_travel * dir; /* 去程/单程：到终点的剩余距离 */
+
+        if (remain <= 0.0f)
+        {
+            if (sd_rt_en && !sd_rt_back)
+            {
+                if (sd_wait_arm)
+                {
+                    /* 到点等待：冻结里程，等 Chassis_SpinDriveReturn() 触发回程 */
+                    sd_wait    = 1;
+                    sd_dist_en = 0;
+                    sd_v_now   = 0.0f;
+
+                    if (sd_wait_spin)
+                    {
+                        /* sd_on 保持 1，下个周期在 sd_wait 分支继续原地自转 */
+                    }
+                    else
+                    {
+                        sd_s_now = 0.0f;
+                        sd_on    = 0;
+                        Chassis_Stop();
+                    }
+                    return;
+                }
+
+                /* 去程到位：掉头回程，保留 sd_yaw0 航向基准，sd_travel 连续积分 */
+                sd_rt_back = 1;
+                sd_v_tgt   = -sd_v_tgt;            /* 平移反向，自旋目标不变 */
+                sd_v_now   = 0.0f;                 /* 从 0 重新斜坡，避免掉头猛冲 */
+                sd_s_now   = 0.0f;
+                return;
+            }
+
+            /* 单程到位，或往返已回到起点：两路一起停 */
+            sd_dist_en = 0; sd_dist_done = 1; sd_on = 0;
+            sd_rt_en = 0; sd_rt_back = 0;
+            sd_wait_arm = 0; sd_wait = 0; sd_wait_spin = 0;
+            sd_v_now = 0.0f; sd_s_now = 0.0f;
+            Chassis_Stop();
+            return;
+        }
+        if (remain < SPIN_DIST_SLOW_ZONE)          /* 收尾线性降速，保持 v/spin 比例 */
+        {
+            float f = remain / SPIN_DIST_SLOW_ZONE;
+
+            /* 前进分量不低于下限，防 PID 输出进死区后卡在终点前 */
+            if (fabsf(sd_v_now) * f < SPIN_DIST_MIN_RPM && fabsf(sd_v_now) > 0.001f)
+            {
+                f = SPIN_DIST_MIN_RPM / fabsf(sd_v_now);
+            }
+            if (f > 1.0f) f = 1.0f;
+
+            v_cmd = sd_v_now * f;
+            s_cmd = sd_s_now * f;
+        }
+    }
+
+    /* 世界系速度 -> 车体系（下发指令使用相位超前航向，抵消系统滞后引起的偏左/偏右） */
+    sd_th_cmd = (g_spin_deg + sd_w_filt * SPIN_PHASE_LEAD_S) * 0.0174533f;
+    vx =  v_cmd * cosf(sd_th_cmd);
+    vy = -v_cmd * sinf(sd_th_cmd) * CHASSIS_VY_SIGN;
+    Chassis_SetSpeed(vx, vy, s_cmd / WHEEL_R);
 }
 
 

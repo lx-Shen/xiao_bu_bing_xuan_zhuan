@@ -13,6 +13,16 @@
  * 电机不转只会发热和嗡嗡抖，直接把指令钳到 0 */
 #define OUT_DEAD    30.0f
 
+/* 同向超速时的反向阻尼上限（PWM 刻度）：
+ * 既能拉住边转边走时被地面反拖超速的慢轮，又限制幅值避免满幅反接冲击齿轮箱 */
+#define OUT_BRAKE_MAX  200.0f
+
+/* 速度环前馈（库仑静摩擦 + 速度/反电动势）：
+ * 提前给出约 80%~85% 的稳态驱动力，减小正弦变速时的滞后和 PID 突冲打滑 */
+#define FF_KS          25.0f   /* 静摩擦前馈（PWM 刻度），仅 |target|>0.5 rpm 时生效 */
+#define FF_KV           3.2f   /* 速度前馈系数（PWM / rpm），实测 25~100 rpm 稳态约 3.5~3.8 */
+#define FF_DEAD_RPM     0.5f   /* 目标低于该转速时不叠静摩擦前馈，保证停车干净 */
+
 #define CTRL_HZ    100
 #define CTRL_PERIOD    (1000 / CTRL_HZ)  // 控制周期，单位：毫秒
 #define CTRL_DT    (1.0f / (float)CTRL_HZ)
@@ -43,8 +53,8 @@ Encoder_t encM4;
 
 PID_CH  chM1 = 
 {
-    .kp = 7.0f,
-    .ki = 15.0f,   /* 单位 1/s：I = ki * ∫e·dt，Ti = kp/ki = 7/15 ≈ 0.47s */
+    .kp = 5.5f,
+    .ki = 10.0f,   /* 已有 Ks+Kv 前馈承担大部分稳态输出，PI 调柔和以减少超调和打滑 */
     .kd = 0.0f,
     .enable  = 1,
     .encoder_inst = &encM1,
@@ -54,8 +64,8 @@ PID_CH  chM1 =
 
 PID_CH  chM2 = 
 {
-    .kp = 7.0f,
-    .ki = 15.0f,   /* 单位 1/s：I = ki * ∫e·dt，Ti = kp/ki = 7/15 ≈ 0.47s */
+    .kp = 5.5f,
+    .ki = 10.0f,
     .kd = 0.0f,
     .enable  = 1,
     .encoder_inst = &encM2,
@@ -65,8 +75,8 @@ PID_CH  chM2 =
 
 PID_CH  chM3 = 
 {
-    .kp = 7.0f,
-    .ki = 15.0f,   /* 单位 1/s：I = ki * ∫e·dt，Ti = kp/ki = 7/15 ≈ 0.47s */
+    .kp = 5.5f,
+    .ki = 10.0f,
     .kd = 0.0f,
     .enable  = 1,
     .encoder_inst = &encM3,
@@ -76,8 +86,8 @@ PID_CH  chM3 =
 
 PID_CH  chM4 = 
 {
-    .kp = 7.0f,
-    .ki = 15.0f,   /* 单位 1/s：I = ki * ∫e·dt，Ti = kp/ki = 7/15 ≈ 0.47s */
+    .kp = 5.5f,
+    .ki = 10.0f,
     .kd = 0.0f,
     .enable  = 1,
     .encoder_inst = &encM4,
@@ -190,7 +200,7 @@ void PID_Enable(PID_CH *c, uint8_t en)
 
 void PID_Update(PID_CH *c)
 {
-    float P, I, D, out;
+    float P, I, D, FF, out;
     int16_t cmd;
     uint32_t now = HAL_GetTick();
 
@@ -299,14 +309,28 @@ if (!c->enable || c->stalled)
     /* 积分项输出，用来消除稳态静差 */
     I = c->ki * c->integ;
 
-    /* ===================== 7. P+I+D合并输出，总幅度限幅 ===================== */
-    /* 三项相加得到PID原始输出 */
-    out = P + I + D;
+    /* ===================== 7. 前馈 + P+I+D 合并输出，总幅度限幅 ===================== */
+    /* 静摩擦 + 速度前馈：目标非零时提前给出基础 PWM，减少跟踪滞后与死区卡顿 */
+    if (c->target > FF_DEAD_RPM)
+    {
+        FF = FF_KS + FF_KV * c->target;
+    }
+    else if (c->target < -FF_DEAD_RPM)
+    {
+        FF = -FF_KS + FF_KV * c->target;
+    }
+    else
+    {
+        FF = 0.0f;
+    }
 
-    /* 同向降速时不让电机反接急刹（避免 TB6612 频繁换向冲击齿轮箱），靠惯性自然减速。
-     * 这条必须在 OUT_SLEW 之前，否则下面会把钳到 0 的值再按斜率拉回去 */
-    if (c->target > 0.0f && out < 0.0f) out = 0.0f;
-    if (c->target < 0.0f && out > 0.0f) out = 0.0f;
+    /* 前馈与三项反馈相加得到 PID 原始输出 */
+    out = FF + P + I + D;
+
+    /* 同向超速时限制反向阻尼幅值（保留小幅反向制动力拉住被地面反拖的慢轮，
+     * 同时避免满幅反接急刹冲击齿轮箱）。这条必须在 OUT_SLEW 之前 */
+    if (c->target > 0.0f && out < -OUT_BRAKE_MAX) out = -OUT_BRAKE_MAX;
+    if (c->target < 0.0f && out >  OUT_BRAKE_MAX) out =  OUT_BRAKE_MAX;
 
     /* 输出上限限幅 */
     if (out > OUT_MAX) out = OUT_MAX;

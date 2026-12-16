@@ -1,30 +1,40 @@
 #include "uart.h"
 #include "chassis.h"
-#include <stdlib.h>
+#include "mecanum.h"
 
-/* ============================ 私有变量 ============================ */
+#define UART_RX_SIZE   64U
+#define UART_LINE_MAX  48U
 
-/* 便签：最多记 3 位数字（0~100），再加一个字符串结尾符 */
-static char     input_buf[4];
-static uint8_t  input_len = 0;
-static uint8_t input_neg = 0;
+/* ======================== 接收环形缓冲 ======================== */
+static volatile uint8_t rx_buf[UART_RX_SIZE];
+static volatile uint8_t rx_head = 0U, rx_tail = 0U;
 
-/* 最后一个数字字符到达的时刻，用于"停顿 50ms 就执行" */
-static uint32_t last_rx_ms = 0;
+static void Rx_Put(uint8_t c)
+{
+    uint8_t next = (uint8_t)((rx_head + 1U) % UART_RX_SIZE);
+    if (next != rx_tail)                 /* 缓冲未满才存，满了丢弃新字节 */
+    {
+        rx_buf[rx_head] = c;
+        rx_head = next;
+    }
+}
 
-/* ============================ 发送（回显用） ============================ */
+static uint8_t Rx_Get(uint8_t *c)
+{
+    if (rx_head == rx_tail) return 0U;
+    *c = rx_buf[rx_tail];
+    rx_tail = (uint8_t)((rx_tail + 1U) % UART_RX_SIZE);
+    return 1U;
+}
 
-/* 发一个字节：等发送寄存器空，再写入。115200 下一个字节约 87us */
+/* ======================== 发送 ======================== */
 static void Uart_PutC(uint8_t c)
 {
-    while ((USART1->SR & USART_SR_TXE) == 0)
-    {
-        /* 等待上一个字节发完 */
-    }
+    while ((USART1->SR & USART_SR_TXE) == 0) { }
     USART1->DR = c;
 }
 
-static void Uart_Puts(const char *s)
+static void Uart_Send(const char *s)
 {
     while (*s != '\0')
     {
@@ -33,159 +43,257 @@ static void Uart_Puts(const char *s)
     }
 }
 
-/* 打印 0~65535 的整数，不用 printf，省 flash */
-static void Uart_PutNum(uint16_t v)
+static void Uart_PutInt(int32_t v)
 {
-    char    tmp[5];
-    uint8_t n = 0;
+    char     tmp[11];
+    uint8_t  n = 0;
+    uint32_t u;
 
-    if (v == 0)
+    if (v < 0)
+    {
+        Uart_PutC('-');
+        u = (uint32_t)(-v);
+    }
+    else
+    {
+        u = (uint32_t)v;
+    }
+
+    if (u == 0U)
     {
         Uart_PutC('0');
         return;
     }
-    while (v > 0 && n < 5)
+    while (u > 0U && n < 11U)
     {
-        tmp[n] = (char)('0' + (v % 10));
-        v /= 10;
-        n++;
+        tmp[n++] = (char)('0' + (u % 10U));
+        u /= 10U;
     }
-    while (n > 0)
-    {
-        n--;
-        Uart_PutC((uint8_t)tmp[n]);
-    }
+    while (n > 0U) Uart_PutC((uint8_t)tmp[--n]);
 }
 
-/* ============================ 转速下发 ============================ */
+/* ======================== 行缓冲与解析 ======================== */
+static char    line_buf[UART_LINE_MAX];
+static uint8_t line_len  = 0U;
+static uint8_t line_over = 0U;
 
-static void ApplySpinSpeed(int16_t rpm)
+static float ClampRpm(int32_t rpm)
 {
-    if (rpm > (int16_t)CHASSIS_RPM_MAX)
-    {
-        rpm = (int16_t)CHASSIS_RPM_MAX;      /* 超过轮速上限就压回来 */
-    }
-    Chassis_SpinDrive(0.0f, (float)rpm);      /* v=0 → 只自转，不前进 */
+    if (rpm > (int32_t)CHASSIS_RPM_MAX)  rpm =  (int32_t)CHASSIS_RPM_MAX;
+    if (rpm < -(int32_t)CHASSIS_RPM_MAX) rpm = -(int32_t)CHASSIS_RPM_MAX;
+    return (float)rpm;
 }
 
-/* ====================== 把便签上的数字执行掉 ====================== */
-
-/* 只在 input_len > 0 时动作；回车和"停顿超时"两条路都走这里 */
-static void Uart_Execute(void)
+/* 跳空格后解析一个带符号整数；成功返回1，并把指针移到整数后面的空格之后 */
+static uint8_t NextInt(char **pp, int32_t *out)
 {
-    int16_t rpm;
+    char   *s = *pp;
+    uint8_t neg = 0U, digits = 0U;
+    int32_t v = 0;
 
-    if (input_len == 0)
-    { 
-        input_neg = 0;
-        return;                               /* 便签是空的，什么也不做 */
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == '+' || *s == '-')
+    {
+        if (*s == '-') neg = 1U;
+        s++;
     }
+    while (*s >= '0' && *s <= '9')
+    {
+        if (v > 10000000) return 0U;     /* 防溢出 */
+        v = v * 10 + (int32_t)(*s - '0');
+        digits++;
+        s++;
+    }
+    if (digits == 0U) return 0U;
 
-    input_buf[input_len] = '\0';              /* "50" 变成一个合法字符串 */
-    rpm = (int16_t)atoi(input_buf);          /* "50" → 50 */
-    if (input_neg) rpm = -rpm;
-    input_neg = 0;                            /* 擦掉负号标记，便签清空 */
-    input_len = 0;                            /* 擦干净便签 */
-
-    ApplySpinSpeed(rpm);
-
-    /* 回显：告诉你板子确实收到了这个数，以及实际用了多少 */
-    Uart_Puts("\r\nspin ");
-    if (rpm < 0) { Uart_PutC('-'); Uart_PutNum((uint16_t)(-rpm)); }
-    else          { Uart_PutNum((uint16_t)rpm); }
-    Uart_Puts(" rpm\r\n");
+    *out = neg ? -v : v;
+    while (*s == ' ' || *s == '\t') s++;
+    *pp = s;
+    return 1U;
 }
 
-/* ====================== 处理一个收到的字符 ====================== */
-
-static void HandleChar(uint8_t c)
+static uint8_t OnlySpace(const char *p)
 {
-    if (c == '-')
-    {  
-        input_neg = 1;
-        last_rx_ms = HAL_GetTick();   /* 否则等 50ms 会提前触发 */
-        Uart_PutC(c);
-    }
-    else if (c >= '0' && c <= '9')
-    {
-        /* 情况一：数字。先记在便签上，此时车还不动 */
-        if (input_len < 3)
-        {
-            input_buf[input_len] = (char)c;
-            input_len++;
-        }
-        last_rx_ms = HAL_GetTick();           /* 记下"最后一个数字到的时间" */
-        Uart_PutC(c);                         /* 原样回显，看到数字就说明链路通了 */
-    }
-    else if (c == 's' || c == 'S')
-    {
-        /* 情况二：按 s，立刻停车，便签清空 */
-        input_len = 0;
-        input_neg = 0;
-        ApplySpinSpeed(0);
-        Uart_Puts("\r\nSTOP\r\n");
-    }
-    else
-    {
-        /* 情况三：回车、换行或其它字符 —— 若便签上有数字，执行它 */
-        Uart_Execute();
-    }
+    while (*p == ' ' || *p == '\t') p++;
+    return (*p == '\0') ? 1U : 0U;
 }
 
-/* ========================= 串口中断入口 ========================= */
+static void SendStatus(void)
+{
+    Uart_Send("STAT move=");
+    Uart_PutInt((int32_t)Chassis_MoveDone());
+    Uart_Send(" spin=");
+    Uart_PutInt((int32_t)Chassis_SpinDriveDone());
+    Uart_Send(" wait=");
+    Uart_PutInt((int32_t)Chassis_SpinDriveWaitReady());
+    Uart_Send(" dmm=");
+    Uart_PutInt((int32_t)(Chassis_GetDistance() * 1000.0f));
+    Uart_Send(" smm=");
+    Uart_PutInt((int32_t)(Chassis_GetSpinTravel() * 1000.0f));
+    Uart_Send(" deg=");
+    Uart_PutInt((int32_t)g_spin_deg);
+    Uart_Send("\r\n");
+}
 
+static void Uart_Execute(char *s)
+{
+    char    *p = s;
+    uint8_t  cmd;
+    int32_t  a, b, c;
+
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == '\0') return;
+
+    cmd = (uint8_t)*p++;
+    if (!(*p == '\0' || *p == ' ' || *p == '\t'))
+    {
+        Uart_Send("ERR\r\n");
+        return;
+    }
+
+    switch (cmd)
+    {
+    case 'F':   /* F <rpm>：前进 F+数字(转速))*/
+        if (!NextInt(&p, &a) || !OnlySpace(p))
+        { Uart_Send("ERR\r\n"); return; }
+        Chassis_AbortAll();
+        Chassis_SpinDrive(ClampRpm(a), 0.0f);
+        break;
+
+    case 'B':   /* B <rpm>：后退 B+数字(转速) */
+        if (!NextInt(&p, &a) || !OnlySpace(p))
+        { Uart_Send("ERR\r\n"); return; }
+        Chassis_AbortAll();
+        Chassis_SpinDrive(-ClampRpm(a), 0.0f);
+        break;
+
+    case 'S':   /* S <rpm>：纯自转 S+数字(转速) */
+        if (!NextInt(&p, &a) || !OnlySpace(p))
+        { Uart_Send("ERR\r\n"); return; }
+        Chassis_AbortAll();
+        Chassis_SpinDrive(0.0f, ClampRpm(a));
+        break;
+
+    case 'A':   /* A <v_rpm> <spin_rpm>：边走边转 A+数字(线速度) B+数字(角速度) */
+        if (!NextInt(&p, &a) || !NextInt(&p, &b) || !OnlySpace(p))
+        { Uart_Send("ERR\r\n"); return; }
+        Chassis_AbortAll();
+        Chassis_SpinDrive(ClampRpm(a), ClampRpm(b));
+        break;
+
+    case 'D':   /* D <mm> <rpm>：纯直线定距，mm 可带符号 D+数字(距离) */
+        if (!NextInt(&p, &a) || !NextInt(&p, &b) || !OnlySpace(p) ||
+            a < -10000 || a > 10000)
+        { Uart_Send("ERR\r\n"); return; }
+        Chassis_AbortAll();
+        Chassis_MoveDistance((float)a * 0.001f, ClampRpm(b));
+        break;
+
+    case 'W':   /* W <mm> <v_rpm> <spin_rpm>：边走边转定距，到点原地自转等待 5s 后返回 W+数字(距离) +数字(线速度) +数字(角速度) */
+        if (!NextInt(&p, &a) || !NextInt(&p, &b) || !NextInt(&p, &c) ||
+            !OnlySpace(p) || a <= 0 || a > 10000 || ClampRpm(b) == 0.0f)
+        { Uart_Send("ERR\r\n"); return; }
+        Chassis_AbortAll();
+        Chassis_SpinDriveDistanceWait((float)a * 0.001f,
+                                       ClampRpm(b), ClampRpm(c), 1);
+        break;
+
+    case 'T':   /* T <vx> <vy> <spin_rpm>：直接给底盘速度 T+数字(线速度) U+数字(线速度) V+数字(角速度) */
+        if (!NextInt(&p, &a) || !NextInt(&p, &b) || !NextInt(&p, &c) ||
+            !OnlySpace(p))
+        { Uart_Send("ERR\r\n"); return; }
+        Chassis_AbortAll();
+        Chassis_SetSpeed(ClampRpm(a), ClampRpm(b),
+                         ClampRpm(c) / WHEEL_R);
+        break;
+
+    case 'X':   /* X：停止并取消所有任务 */
+        if (!OnlySpace(p))
+        { Uart_Send("ERR\r\n"); return; }
+        Chassis_AbortAll();
+        break;
+
+    case '?':   /* ?：查询状态 */
+        if (!OnlySpace(p))
+        { Uart_Send("ERR\r\n"); return; }
+        SendStatus();
+        return;
+
+    default:
+        Uart_Send("ERR\r\n");
+        return;
+    }
+
+    Uart_Send("OK\r\n");
+}
+
+/* ======================== 中断与轮询 ======================== */
 void USART1_IRQHandler(void)
 {
-    /* 先读 SR 判断、再读 DR 取值：这一对操作会同时清掉 RXNE 和溢出标志 ORE。
-     * 只读 DR 不清 SR 的话，一旦溢出就再也进不了中断。 */
-    if (USART1->SR & USART_SR_RXNE)
+    uint32_t sr = USART1->SR;
+
+    if (sr & (USART_SR_RXNE | USART_SR_ORE))
     {
-        HandleChar((uint8_t)(USART1->DR & 0xFFU));
+        uint8_t c = (uint8_t)(USART1->DR & 0xFFU);  /* 读DR清RXNE和ORE */
+        if (sr & USART_SR_RXNE)
+        {
+            Rx_Put(c);
+        }
     }
 }
-
-/* ==================== 主循环轮询：不用回车也能执行 ==================== */
 
 void Uart_Poll(void)
 {
-    if (input_len == 0)
-    {
-        return;
-    }
-    if ((HAL_GetTick() - last_rx_ms) <= 50U)
-    {
-        return;                               /* 数字还在陆续到达，再等等 */
-    }
+    uint8_t c;
 
-    /* 关闭串口中断，避免执行和接收同时改便签 */
-    NVIC_DisableIRQ(USART1_IRQn);
-    Uart_Execute();
-    NVIC_EnableIRQ(USART1_IRQn);
+    while (Rx_Get(&c))
+    {
+        if (c == '\r') continue;                    /* 忽略回车符 */
+
+        if (c == '\n')                              /* 行结束：解析执行 */
+        {
+            if (line_over)
+            {
+                line_over = 0U;
+            }
+            else if (line_len > 0U)
+            {
+                line_buf[line_len] = '\0';
+                Uart_Execute(line_buf);
+            }
+            line_len = 0U;
+            continue;
+        }
+
+        if (line_len < (UART_LINE_MAX - 1U))
+        {
+            line_buf[line_len++] = (char)c;
+        }
+        else
+        {
+            line_over = 1U;                         /* 超长行，整行丢弃 */
+        }
+    }
 }
-
-/* ============================ 初始化 ============================ */
 
 void Uart_Init(void)
 {
-    GPIO_InitTypeDef g = {0};
-
     __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_USART1_CLK_ENABLE();
 
-    /* PA9 = TX，PA10 = RX，复用成 USART1 功能（AF7） */
-    g.Pin       = GPIO_PIN_9 | GPIO_PIN_10;
-    g.Mode      = GPIO_MODE_AF_PP;
-    g.Pull      = GPIO_PULLUP;
-    g.Speed     = GPIO_SPEED_FREQ_VERY_HIGH;
-    g.Alternate = GPIO_AF7_USART1;
-    HAL_GPIO_Init(GPIOA, &g);
-
-    /* 波特率分频：USART1 挂在 APB2（本例 84MHz）。
-     * BRR 的分频值就等于 PCLK2 / 波特率，加半个除数做四舍五入。
-     * 84000000 / 115200 = 729.17 → 729，误差 0.02%，安全。 */
+    /* USART1 在 APB2；115200 波特率 */
     USART1->BRR = (HAL_RCC_GetPCLK2Freq() + 57600U) / 115200U;
 
-    /* UE=开串口，TE=开发送，RE=开接收，RXNEIE=收到一个字节就进中断 */
+    /* 清掉上电残留标志 */
+    (void)USART1->SR;
+    (void)USART1->DR;
+
+    rx_head = 0U;
+    rx_tail = 0U;
+    line_len = 0U;
+    line_over = 0U;
+
+    /* UE=开串口，TE=开发送，RE=开接收，RXNEIE=接收非空中断 */
     USART1->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE;
 
     NVIC_SetPriority(USART1_IRQn, 5);

@@ -226,17 +226,12 @@ void USART2_IRQHandler(void)
  */
 void Gyro_Init(void)
 {
-    GPIO_InitTypeDef g = {0};
+    /* 引脚、复用编号、GPIO 时钟、USART2 时钟全部由 CubeMX 生成的
+     * MX_USART2_UART_Init() -> HAL_UART_MspInit() 负责（main.c 中在本函数之前调用），
+     * 这里不再重复配置 PA2/PA3，避免"两个地方都写引脚"导致以后改引脚只改一处。
+     * 时钟使能保留：该操作幂等，作为初始化顺序变化时的兜底。 */
     __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_USART2_CLK_ENABLE();
-
-    /* PA2 = USART2_TX，PA3 = USART2_RX，复用 AF7 */
-    g.Pin = GPIO_PIN_2 | GPIO_PIN_3;
-    g.Mode = GPIO_MODE_AF_PP;
-    g.Pull = GPIO_PULLUP;  // 上拉，减少串口浮空噪声
-    g.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-    g.Alternate = GPIO_AF7_USART2;
-    HAL_GPIO_Init(GPIOA, &g);
 
     /* 寄存器直接写 BRR 配置波特率，轻量，不依赖 HAL_UART 状态机 */
     USART2->BRR = (HAL_RCC_GetPCLK1Freq() + (GYRO_BAUD / 2U)) / GYRO_BAUD;
